@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>ScrittoIA</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- LEFT: chapter outline -->
+    <aside id="outline-pane">
+      <div class="pane-header">
+        <span>Chapters</span>
+        <span id="total-words" class="muted"></span>
+      </div>
+      <div id="outline-list"></div>
+    </aside>
+
+    <!-- CENTER: dual editor (IT / EN side by side) -->
+    <main id="editor-pane">
+      <div class="toolbar">
+        <button id="splitViewBtn" class="toggle active">Split View</button>
+        <button id="searchBtn" class="toggle">Search</button>
+        <span class="spacer"></span>
+        <button id="proseModeBtn" class="toggle">Prose Mode</button>
+        <button id="spellCheckBtn" class="toggle active">Spellcheck</button>
+        <button id="commitPushBtn">Commit &amp; Push…</button>
+        <button id="pullBtn">Pull Latest</button>
+      </div>
+      <div id="searchBar" style="display:none;">
+        <input id="searchInput" type="text" placeholder='Search a word, or "an exact sentence"…' />
+        <span id="searchCount" class="muted"></span>
+        <button id="searchPrevBtn" title="Previous (Shift+Enter)">↑</button>
+        <button id="searchNextBtn" title="Next (Enter)">↓</button>
+        <button id="searchCloseBtn" title="Close (Esc)">✕</button>
+      </div>
+      <div id="dual-editors">
+        <section class="editor-col" data-pane="it">
+          <div class="col-toolbar">
+            <span class="col-label">Italiano</span>
+            <button data-action="open">Open…</button>
+            <button data-action="save">Save</button>
+            <button data-action="saveAs">Save As…</button>
+            <span class="fileLabel muted"></span>
+            <span class="spacer"></span>
+            <span class="wordCount muted"></span>
+          </div>
+          <div class="editor-wrap">
+            <div class="editor-backdrop" aria-hidden="true"></div>
+            <textarea class="editor" spellcheck="false" placeholder="Scrivi qui…"></textarea>
+          </div>
+        </section>
+
+        <div id="pane-divider"></div>
+
+        <section class="editor-col" data-pane="en">
+          <div class="col-toolbar">
+            <span class="col-label">English</span>
+            <button data-action="open">Open…</button>
+            <button data-action="save">Save</button>
+            <button data-action="saveAs">Save As…</button>
+            <span class="fileLabel muted"></span>
+            <span class="spacer"></span>
+            <span class="wordCount muted"></span>
+          </div>
+          <div class="editor-wrap">
+            <div class="editor-backdrop" aria-hidden="true"></div>
+            <textarea class="editor" spellcheck="false" placeholder="Write here…"></textarea>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- RIGHT: AI + lorebook -->
+    <aside id="ai-pane">
+      <div class="pane-header">Model</div>
+      <select id="provider">
+        <option value="local">Local model (Ollama)</option>
+        <option value="anthropic">Anthropic (Claude)</option>
+        <option value="openai">ChatGPT (OpenAI)</option>
+        <option value="grok">Grok (xAI)</option>
+      </select>
+      <div id="apiKeySection" style="display:none;">
+        <input id="apiKeyInput" type="password" placeholder="Paste API key…" />
+        <button id="saveKeyBtn">Save</button>
+        <div id="apiKeyStatus" class="muted"></div>
+      </div>
+
+      <div class="row" style="margin-top:6px;">
+        <input id="modelNameInput" type="text" placeholder="model name" />
+      </div>
+      <div id="modelHint" class="muted"></div>
+
+      <div class="pane-header">Current Scene Stage</div>
+      <textarea id="sceneStage" rows="5" placeholder="What's true/hidden right now in the story…"></textarea>
+
+      <div class="pane-header">Story Memory / Lorebook</div>
+      <textarea id="memory" rows="12" placeholder="Characters, voices, world facts…"></textarea>
+
+      <div class="pane-header">Instruction (optional)</div>
+      <input id="instruction" type="text" placeholder="e.g. more visceral" />
+
+      <button id="generateBtn" class="primary">Continue Writing</button>
+      <button id="rewriteBtn">Rewrite Selection</button>
+      <div id="status" class="muted"></div>
+
+      <div class="pane-header">Chat</div>
+      <div id="chatHistory"></div>
+      <div class="row">
+        <input id="chatInput" type="text" placeholder="Ask something…" />
+        <button id="chatSendBtn">Send</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Commit & Push modal -->
+  <div id="commitModalOverlay" class="modal-overlay" style="display:none;">
+    <div class="modal">
+      <h3>Commit &amp; Push</h3>
+      <label class="modal-label">Project folder</label>
+      <div class="row">
+        <span id="commitFolderPath" class="muted" style="flex:1; word-break:break-all;">(not set)</span>
+        <button id="changeFolderBtn">Change…</button>
+      </div>
+      <label class="modal-label">Label</label>
+      <select id="commitLabel">
+        <option value="">No label</option>
+        <option value="Draft">Draft</option>
+        <option value="Revision">Revision</option>
+        <option value="Milestone">Milestone</option>
+        <option value="Backup">Backup</option>
+      </select>
+      <label class="modal-label">Comment (optional)</label>
+      <input id="commitComment" type="text" placeholder="e.g. Finished Nora's chapter 3 opening" />
+      <div id="commitPreview" class="muted" style="margin-top:8px; font-size:0.82em;"></div>
+      <div class="modal-buttons">
+        <button id="commitCancelBtn">Cancel</button>
+        <button id="commitConfirmBtn" class="primary" style="margin-top:0;">Commit &amp; Push</button>
+      </div>
+      <div id="commitStatus" class="muted" style="margin-top:8px;"></div>
+    </div>
+  </div>
+
+  <script src="spellcheck.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,169 @@
+function buildPrompt({ mode, context, memory, sceneStage, instruction, selectedText }) {
+  const parts = [];
+  if (memory?.trim()) parts.push(`[STORY MEMORY / STYLE NOTES]\n${memory.trim()}`);
+  if (sceneStage?.trim()) parts.push(`[CURRENT SCENE STAGE]\n${sceneStage.trim()}`);
+  if (instruction?.trim()) parts.push(`[INSTRUCTION]\n${instruction.trim()}`);
+
+  if (mode === "rewrite") {
+    parts.push(`[SURROUNDING CONTEXT]\n${context}`);
+    parts.push(`[PASSAGE TO REWRITE]\n${selectedText ?? ""}`);
+    parts.push(
+      "[TASK]\nRewrite ONLY the passage above marked [PASSAGE TO REWRITE], applying the instruction if given. Match the established voice, register, and scene stage exactly. Output only the rewritten passage, no commentary, no quotation marks."
+    );
+  } else {
+    parts.push(`[MANUSCRIPT SO FAR — already written, do not repeat any of it]\n${context}`);
+    parts.push(
+      "[TASK]\nContinue the manuscript directly from where it left off. Match the established voice and register exactly. Start with new text only — do NOT repeat or echo the last sentence(s) above. Output only the continuation, no commentary."
+    );
+  }
+  return parts.join("\n\n");
+}
+
+async function ollamaGenerate({ baseUrl, model, ...opts }) {
+  const prompt = buildPrompt(opts);
+  const res = await fetch(`${baseUrl}/api/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model,
+      prompt,
+      stream: false,
+      options: { num_predict: opts.maxTokens || 400 },
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(
+      `Ollama request failed (${res.status}). Is 'ollama serve' running and is '${model}' pulled?`
+    );
+  }
+  const data = await res.json();
+  return (data.response || "").trim();
+}
+
+async function ollamaChat({ baseUrl, model, systemPrompt, messages }) {
+  const res = await fetch(`${baseUrl}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model,
+      stream: false,
+      messages: [
+        ...(systemPrompt?.trim() ? [{ role: "system", content: systemPrompt }] : []),
+        ...messages,
+      ],
+    }),
+  });
+  if (!res.ok) throw new Error(`Ollama chat request failed (${res.status}).`);
+  const data = await res.json();
+  return (data.message?.content || "").trim();
+}
+
+async function anthropicGenerate({ apiKey, model, ...opts }) {
+  const prompt = buildPrompt(opts);
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: opts.maxTokens || 400,
+      messages: [{ role: "user", content: prompt }],
+    }),
+  });
+  if (!res.ok) throw new Error(`Anthropic request failed (${res.status}).`);
+  const data = await res.json();
+  return (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("").trim();
+}
+
+async function anthropicChat({ apiKey, model, systemPrompt, messages }) {
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({ model, max_tokens: 1000, system: systemPrompt || undefined, messages }),
+  });
+  if (!res.ok) throw new Error(`Anthropic chat failed (${res.status}).`);
+  const data = await res.json();
+  return (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("").trim();
+}
+
+async function openAiShapedGenerate(url, { apiKey, model, ...opts }) {
+  const prompt = buildPrompt(opts);
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model,
+      max_tokens: opts.maxTokens || 400,
+      messages: [{ role: "user", content: prompt }],
+    }),
+  });
+  if (!res.ok) throw new Error(`Request failed (${res.status}).`);
+  const data = await res.json();
+  return (data.choices?.[0]?.message?.content || "").trim();
+}
+
+async function openAiShapedChat(url, { apiKey, model, systemPrompt, messages }) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model,
+      max_tokens: 1000,
+      messages: [
+        ...(systemPrompt?.trim() ? [{ role: "system", content: systemPrompt }] : []),
+        ...messages,
+      ],
+    }),
+  });
+  if (!res.ok) throw new Error(`Chat request failed (${res.status}).`);
+  const data = await res.json();
+  return (data.choices?.[0]?.message?.content || "").trim();
+}
+
+const DEFAULT_MODELS = {
+  local: "rocinante-fixed",
+  anthropic: "claude-sonnet-4-6",
+  openai: "gpt-4o",
+  grok: "grok-4",
+};
+
+async function generate(provider, opts, apiKey) {
+  const model = opts.model || DEFAULT_MODELS[provider];
+  switch (provider) {
+    case "local":
+      return ollamaGenerate({ baseUrl: opts.ollamaUrl || "http://localhost:11434", model, ...opts });
+    case "anthropic":
+      return anthropicGenerate({ apiKey, model, ...opts });
+    case "openai":
+      return openAiShapedGenerate("https://api.openai.com/v1/chat/completions", { apiKey, model, ...opts });
+    case "grok":
+      return openAiShapedGenerate("https://api.x.ai/v1/chat/completions", { apiKey, model, ...opts });
+    default:
+      throw new Error(`Unknown provider: ${provider}`);
+  }
+}
+
+async function chat(provider, { model, systemPrompt, messages, ollamaUrl }, apiKey) {
+  const resolvedModel = model || DEFAULT_MODELS[provider];
+  switch (provider) {
+    case "local":
+      return ollamaChat({ baseUrl: ollamaUrl || "http://localhost:11434", model: resolvedModel, systemPrompt, messages });
+    case "anthropic":
+      return anthropicChat({ apiKey, model: resolvedModel, systemPrompt, messages });
+    case "openai":
+      return openAiShapedChat("https://api.openai.com/v1/chat/completions", { apiKey, model: resolvedModel, systemPrompt, messages });
+    case "grok":
+      return openAiShapedChat("https://api.x.ai/v1/chat/completions", { apiKey, model: resolvedModel, systemPrompt, messages });
+    default:
+      throw new Error(`Unknown provider: ${provider}`);
+  }
+}
+
+module.exports = { generate, chat, DEFAULT_MODELS };

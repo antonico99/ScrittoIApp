@@ -1,0 +1,21 @@
+{
+  "name": "scrittoia-app",
+  "version": "0.1.0",
+  "description": "Standalone ScrittoIA — local markdown novel editor with AI assistance",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build-win": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.0"
+  },
+  "build": {
+    "appId": "com.antoniospada.scrittoia",
+    "productName": "ScrittoIA",
+    "win": {
+      "target": "portable"
+    }
+  }
+}

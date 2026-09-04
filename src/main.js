@@ -1,0 +1,195 @@
+const { app, BrowserWindow, ipcMain, dialog, safeStorage } = require("electron");
+const path = require("path");
+const fs = require("fs/promises");
+const fssync = require("fs");
+const ai = require("./backends");
+const git = require("./gitCommit");
+
+const configDir = path.join(app.getPath("userData"), "scrittoia-config");
+const keysFile = path.join(configDir, "keys.enc");
+const stateFile = path.join(configDir, "state.json");
+
+let mainWindow;
+
+function ensureConfigDir() {
+  if (!fssync.existsSync(configDir)) fssync.mkdirSync(configDir, { recursive: true });
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1700,
+    height: 950,
+    title: "ScrittoIA",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
+}
+
+app.whenReady().then(() => {
+  ensureConfigDir();
+  createWindow();
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+// ---------- File dialogs ----------
+ipcMain.handle("dialog:openMarkdown", async () => {
+  const res = await dialog.showOpenDialog({
+    properties: ["openFile"],
+    filters: [{ name: "Markdown", extensions: ["md", "txt"] }],
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  const filePath = res.filePaths[0];
+  const content = await fs.readFile(filePath, "utf8");
+  return { filePath, content };
+});
+
+ipcMain.handle("dialog:saveMarkdownAs", async (_e, content) => {
+  const res = await dialog.showSaveDialog({
+    filters: [{ name: "Markdown", extensions: ["md"] }],
+  });
+  if (res.canceled || !res.filePath) return null;
+  await fs.writeFile(res.filePath, content, "utf8");
+  return res.filePath;
+});
+
+ipcMain.handle("file:save", async (_e, filePath, content) => {
+  await fs.writeFile(filePath, content, "utf8");
+  return true;
+});
+
+// Silent read by known path (no dialog) -- used to auto-restore both
+// panes' documents on startup, and returns null instead of throwing if
+// the file has since moved/been deleted, so the caller can degrade
+// gracefully instead of erroring out on launch.
+ipcMain.handle("file:read", async (_e, filePath) => {
+  try {
+    return await fs.readFile(filePath, "utf8");
+  } catch {
+    return null;
+  }
+});
+
+// ---------- Persistent app state (last file, lorebook, scene stage, provider) ----------
+ipcMain.handle("state:load", async () => {
+  try {
+    const raw = await fs.readFile(stateFile, "utf8");
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+});
+
+ipcMain.handle("state:save", async (_e, state) => {
+  await fs.writeFile(stateFile, JSON.stringify(state, null, 2), "utf8");
+  return true;
+});
+
+// ---------- API keys, encrypted at rest via OS keychain (safeStorage) ----------
+ipcMain.handle("keys:set", async (_e, provider, key) => {
+  ensureConfigDir();
+  let all = {};
+  try {
+    const raw = await fs.readFile(keysFile);
+    all = JSON.parse(safeStorage.decryptString(raw));
+  } catch {
+    all = {};
+  }
+  all[provider] = key;
+  const encrypted = safeStorage.encryptString(JSON.stringify(all));
+  await fs.writeFile(keysFile, encrypted);
+  return true;
+});
+
+ipcMain.handle("keys:getStatus", async () => {
+  try {
+    const raw = await fs.readFile(keysFile);
+    const all = JSON.parse(safeStorage.decryptString(raw));
+    const status = {};
+    for (const k of Object.keys(all)) status[k] = true;
+    return status;
+  } catch {
+    return {};
+  }
+});
+
+ipcMain.handle("keys:get", async (_e, provider) => {
+  try {
+    const raw = await fs.readFile(keysFile);
+    const all = JSON.parse(safeStorage.decryptString(raw));
+    return all[provider] || null;
+  } catch {
+    return null;
+  }
+});
+
+// ---------- AI generation, proxied through main to avoid renderer CORS
+// issues with Ollama and to keep API keys out of the renderer entirely ----------
+async function resolveApiKey(provider) {
+  if (provider === "local") return null;
+  try {
+    const raw = await fs.readFile(keysFile);
+    const all = JSON.parse(safeStorage.decryptString(raw));
+    return all[provider] || null;
+  } catch {
+    return null;
+  }
+}
+
+ipcMain.handle("ai:generate", async (_e, provider, opts) => {
+  const apiKey = await resolveApiKey(provider);
+  if (provider !== "local" && !apiKey) {
+    throw new Error(`No API key set for ${provider}. Add it in the Model panel first.`);
+  }
+  return ai.generate(provider, opts, apiKey);
+});
+
+ipcMain.handle("ai:chat", async (_e, provider, opts) => {
+  const apiKey = await resolveApiKey(provider);
+  if (provider !== "local" && !apiKey) {
+    throw new Error(`No API key set for ${provider}. Add it in the Model panel first.`);
+  }
+  return ai.chat(provider, opts, apiKey);
+});
+
+// ---------- Git commit & push ----------
+ipcMain.handle("dialog:selectFolder", async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ["openDirectory"],
+    title: "Select Project Folder (for Commit & Push)",
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  return res.filePaths[0];
+});
+
+ipcMain.handle("git:commitPush", async (_e, folderPath, message) => {
+  let result = await git.commitAndPush(folderPath, message, false);
+
+  if (result.status === "needs-init") {
+    const choice = await dialog.showMessageBox(mainWindow, {
+      type: "question",
+      buttons: ["Initialize Git Repo", "Cancel"],
+      defaultId: 0,
+      cancelId: 1,
+      message: "This folder isn't a git repository yet.",
+      detail: `${folderPath}\n\nInitialize one now?`,
+    });
+    if (choice.response !== 0) return { status: "cancelled" };
+    result = await git.commitAndPush(folderPath, message, true);
+  }
+
+  return result;
+});
+
+ipcMain.handle("git:pull", async (_e, folderPath) => {
+  return git.pull(folderPath);
+});

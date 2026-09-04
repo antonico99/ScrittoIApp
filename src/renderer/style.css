@@ -1,0 +1,292 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: -apple-system, "Segoe UI", sans-serif;
+  background: #1e1e1e;
+  color: #d4d4d4;
+}
+
+#app {
+  display: grid;
+  grid-template-columns: 220px 1fr 340px;
+  height: 100vh;
+}
+
+aside, main {
+  overflow-y: auto;
+  padding: 10px;
+}
+
+#outline-pane {
+  background: #181818;
+  border-right: 1px solid #303030;
+}
+
+#ai-pane {
+  background: #181818;
+  border-left: 1px solid #303030;
+}
+
+.pane-header {
+  font-size: 0.8em;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.6;
+  margin: 14px 0 6px;
+  display: flex;
+  justify-content: space-between;
+}
+.pane-header:first-child { margin-top: 0; }
+
+.muted { opacity: 0.55; font-size: 0.85em; }
+
+#outline-list .chapter {
+  padding: 4px 6px;
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+#outline-list .chapter:hover { background: #2a2a2a; }
+#outline-list .scene {
+  padding: 3px 6px 3px 18px;
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 0.82em;
+  opacity: 0.8;
+}
+#outline-list .scene:hover { background: #2a2a2a; }
+#outline-list .wc { float: right; opacity: 0.5; }
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #303030;
+  margin-bottom: 10px;
+}
+.toolbar .spacer { flex: 1; }
+
+#editor-pane { display: flex; flex-direction: column; padding: 10px 20px; overflow: hidden; }
+
+#dual-editors {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  gap: 0;
+}
+
+#editor-pane.single-view #pane-divider { display: none; }
+#editor-pane.single-view .editor-col { display: none; }
+#editor-pane.single-view .editor-col.single-visible { display: flex; flex: 1; }
+
+.col-label { cursor: pointer; }
+.col-label:hover { opacity: 1; text-decoration: underline; }
+
+.editor-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#pane-divider {
+  width: 1px;
+  background: #303030;
+  margin: 0 14px;
+}
+
+.col-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #262626;
+  font-size: 0.85em;
+}
+.col-toolbar .spacer { flex: 1; }
+.col-label {
+  font-weight: 600;
+  opacity: 0.7;
+  text-transform: uppercase;
+  font-size: 0.85em;
+  letter-spacing: 0.03em;
+}
+.col-toolbar button { font-size: 0.85em; padding: 4px 8px; }
+
+/* Single scrolling wrapper -- the textarea and backdrop are stacked in
+   the same grid cell and neither scrolls internally, so their line
+   wrapping is always pixel-identical (no scrollbar-width drift between
+   the two layers, which previously caused underline marks to land under
+   the wrong word on longer text). */
+.editor-wrap {
+  position: relative;
+  flex: 1;
+  overflow-y: auto;
+  display: grid;
+  align-items: start;
+}
+
+.editor, .editor-backdrop {
+  grid-column: 1;
+  grid-row: 1;
+  width: 100%;
+  font-family: Georgia, "Iowan Old Style", serif;
+  font-size: 17px;
+  line-height: 1.7;
+  padding: 10px 4%;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.editor {
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  caret-color: #e8e4d8;
+  overflow: hidden;
+  z-index: 2;
+}
+
+.editor-backdrop {
+  overflow: visible;
+  color: #e8e4d8;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* One block per logical line, instead of one giant text blob -- lets the
+   renderer patch only the lines that actually changed on a keystroke. */
+.editor-backdrop .bd-line {
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+
+.editor-backdrop .misspell {
+  text-decoration: underline wavy;
+  text-decoration-color: #e05a5a;
+  text-decoration-thickness: 1.5px;
+}
+.editor-backdrop .doublespace {
+  text-decoration: underline wavy;
+  text-decoration-color: #d99a3d;
+  text-decoration-thickness: 1.5px;
+}
+.editor-backdrop .heading-1 { color: #7fb8e8; }
+.editor-backdrop .heading-2 { color: #6fa8d8; }
+.editor-backdrop .heading-3 { color: #5f98c8; }
+.editor-backdrop .dimmed { opacity: 0.35; }
+
+/* Color-only emphasis markers -- deliberately no font-style/font-weight
+   change, which would alter glyph width and break the pixel alignment
+   between this backdrop and the invisible textarea underneath. */
+.editor-backdrop .md-italic { color: #c9a66b; }
+.editor-backdrop .md-bold { color: #e0b84f; }
+
+/* Search highlights -- background-color only (never affects glyph
+   width), same alignment-safety reasoning as emphasis colors above. */
+.editor-backdrop .search-match { background: rgba(255, 213, 79, 0.32); }
+.editor-backdrop .search-current { background: rgba(255, 140, 0, 0.55); }
+
+#searchBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 10px;
+  border-bottom: 1px solid #262626;
+  margin-bottom: 8px;
+}
+#searchBar input { flex: 1; }
+#searchBar button { padding: 4px 10px; font-size: 0.9em; }
+
+body.prose-mode .editor-wrap { max-width: 760px; margin: 0 auto; }
+
+button {
+  background: #2d2d2d;
+  color: #d4d4d4;
+  border: 1px solid #3c3c3c;
+  padding: 6px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.85em;
+}
+button:hover { background: #383838; }
+button.primary { background: #0e5f8a; border-color: #0e5f8a; width: 100%; margin-top: 8px; }
+button.primary:hover { background: #12719f; }
+button.toggle.active { background: #0e5f8a; border-color: #0e5f8a; }
+
+#rewriteBtn { width: 100%; margin-top: 6px; }
+
+select, input[type="text"], input[type="password"], textarea {
+  width: 100%;
+  background: #252525;
+  color: #d4d4d4;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+  padding: 6px;
+  font-size: 0.88em;
+  font-family: inherit;
+}
+textarea { resize: vertical; }
+textarea::-webkit-resizer {
+  background-color: #555;
+  border: 2px solid #252525;
+}
+
+#memory { min-height: 220px; }
+
+.row { display: flex; gap: 6px; }
+.row input { flex: 1; }
+
+#chatHistory {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid #303030;
+  border-radius: 4px;
+  padding: 6px;
+  margin-bottom: 6px;
+  font-size: 0.85em;
+}
+.chat-msg { margin-bottom: 8px; white-space: pre-wrap; }
+.chat-msg .role { display: block; font-weight: 600; opacity: 0.7; font-size: 0.8em; }
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+}
+.modal {
+  background: #232323;
+  border: 1px solid #3c3c3c;
+  border-radius: 8px;
+  padding: 20px 22px;
+  width: 420px;
+  max-width: 90vw;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+}
+.modal h3 { margin: 0 0 14px; font-size: 1.05em; }
+.modal-label {
+  display: block;
+  font-size: 0.8em;
+  opacity: 0.65;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin: 12px 0 4px;
+}
+.modal-label:first-of-type { margin-top: 0; }
+.modal-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
