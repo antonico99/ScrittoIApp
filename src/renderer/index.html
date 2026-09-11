@@ -141,6 +141,19 @@
     </div>
   </div>
 
+  <!-- Unsaved-changes-on-close modal -->
+  <div id="closeConfirmOverlay" class="modal-overlay" style="display:none;">
+    <div class="modal">
+      <h3>Unsaved Changes</h3>
+      <p id="closeConfirmMessage" class="muted"></p>
+      <div class="modal-buttons">
+        <button id="closeCancelBtn">Cancel</button>
+        <button id="closeDiscardBtn">Discard</button>
+        <button id="closeSaveBtn" class="primary" style="margin-top:0;">Save &amp; Close</button>
+      </div>
+    </div>
+  </div>
+
   <script src="spellcheck.js"></script>
   <script src="renderer.js"></script>
 </body>

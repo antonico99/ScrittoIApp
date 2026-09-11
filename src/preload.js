@@ -19,4 +19,7 @@ contextBridge.exposeInMainWorld("scrittoia", {
   selectFolder: () => ipcRenderer.invoke("dialog:selectFolder"),
   commitPush: (folderPath, message) => ipcRenderer.invoke("git:commitPush", folderPath, message),
   pull: (folderPath) => ipcRenderer.invoke("git:pull", folderPath),
+
+  onBeforeClose: (callback) => ipcRenderer.on("app:before-close", callback),
+  confirmClose: () => ipcRenderer.send("app:confirm-close"),
 });

@@ -114,6 +114,14 @@ Notes:
   locally — you'll see the push error, but nothing is lost.
 - Needs `git` installed and on your system PATH.
 
+## Closing with unsaved changes
+
+If either pane has edits that haven't been saved to disk when you close
+the app, you'll be asked what to do: **Save & Close** (saves both dirty
+panes, prompting for a location first if a pane was never saved),
+**Discard** (closes without saving), or **Cancel** (keeps the app open).
+Nothing is ever silently lost.
+
 ## Pull Latest
 
 Click **Pull Latest** to run `git pull` in your project folder — useful

@@ -10,6 +10,7 @@ const keysFile = path.join(configDir, "keys.enc");
 const stateFile = path.join(configDir, "state.json");
 
 let mainWindow;
+let allowClose = false; // set true only after the renderer has confirmed it's safe to close
 
 function ensureConfigDir() {
   if (!fssync.existsSync(configDir)) fssync.mkdirSync(configDir, { recursive: true });
@@ -27,6 +28,15 @@ function createWindow() {
     },
   });
   mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
+
+  // Intercept the close request: the renderer is the one that knows
+  // whether either pane has unsaved changes, so we ask it rather than
+  // deciding here, and only actually close once it confirms.
+  mainWindow.on("close", (e) => {
+    if (allowClose) return;
+    e.preventDefault();
+    mainWindow.webContents.send("app:before-close");
+  });
 }
 
 app.whenReady().then(() => {
@@ -192,4 +202,9 @@ ipcMain.handle("git:commitPush", async (_e, folderPath, message) => {
 
 ipcMain.handle("git:pull", async (_e, folderPath) => {
   return git.pull(folderPath);
+});
+
+ipcMain.on("app:confirm-close", () => {
+  allowClose = true;
+  mainWindow.close();
 });

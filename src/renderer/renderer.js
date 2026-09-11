@@ -71,9 +71,11 @@ function countWords(text) {
 
 /** Finds the [startLine, endLine] (inclusive) of the paragraph containing
     cursorIndex -- a paragraph is any run of non-blank lines. Used for
-    Prose Mode's paragraph focus (dimming everything else). */
-function getParagraphRange(text, cursorIndex) {
-  const lines = text.split("\n");
+    Prose Mode's paragraph focus (dimming everything else). Takes an
+    already-split lines array so callers that already have one (the
+    incremental patch path) don't pay for a second full-document split
+    on every keystroke. */
+function getParagraphRangeFromLines(lines, cursorIndex) {
   let offset = 0;
   let cursorLine = lines.length - 1;
   for (let i = 0; i < lines.length; i++) {
@@ -86,6 +88,10 @@ function getParagraphRange(text, cursorIndex) {
   let end = cursorLine;
   while (end < lines.length - 1 && lines[end + 1].trim() !== "") end++;
   return { start, end };
+}
+
+function getParagraphRange(text, cursorIndex) {
+  return getParagraphRangeFromLines(text.split("\n"), cursorIndex);
 }
 
 // ---------- shared misspelling context menu (used by both panes) ----------
@@ -166,8 +172,10 @@ class Pane {
     this.lastKnownDiskContent = null; // used to detect unsaved edits before a pull overwrites the file
     this.spellDebounce = null;
     this.persistDebounce = null;
-    this.prevLines = null; // cache for incremental fast-path diffing
+    this.prevLines = null; // cache for incremental fast-path diffing (also see prevText)
+    this.prevText = ""; // raw text cache, cheaper to diff than an array of thousands of line-strings
     this.prevFocusRange = null; // cache for dimming-only patches (cursor moved, text didn't)
+    this.heightSyncRAF = null; // coalesces the layout-forcing height read to once per frame
 
     this.editor.addEventListener("focus", () => setActivePane(this));
     this.editor.addEventListener("input", () => this.onInput());
@@ -226,71 +234,126 @@ class Pane {
       is fine since those happen far less often than keystrokes. */
   updateHighlight(fast) {
     if (!window.ScrittoIASpellcheck) return;
-    const proseActive = document.body.classList.contains("prose-mode");
-    const focusRange = proseActive ? getParagraphRange(this.editor.value, this.editor.selectionStart) : null;
-
     if (fast && this.prevLines) {
-      this.patchChangedLines(focusRange);
+      this.patchChangedLines();
     } else {
-      this.rebuildAll(focusRange, fast);
+      this.rebuildAll(fast);
     }
-    this.editor.style.height = `${this.backdrop.scrollHeight}px`;
+    this.scheduleHeightSync();
   }
 
-  rebuildAll(focusRange, fast, searchMarks) {
+  /** Reading scrollHeight to size the textarea forces the browser to
+      finish any pending layout synchronously -- with two ~20K-word
+      documents both live in the page (split view), that's measurably
+      more expensive than with one hidden via display:none (single
+      view), and doing it inline on every keystroke compounds that.
+      Deferring it to a rAF, coalesced so rapid keystrokes only pay for
+      one recalculation per frame, keeps typing itself off that cost. */
+  scheduleHeightSync() {
+    if (this.heightSyncRAF) return;
+    this.heightSyncRAF = requestAnimationFrame(() => {
+      this.heightSyncRAF = null;
+      this.editor.style.height = `${this.backdrop.scrollHeight}px`;
+    });
+  }
+
+  rebuildAll(fast, searchMarks) {
+    const lines = this.editor.value.split("\n");
+    const proseActive = document.body.classList.contains("prose-mode");
+    const focusRange = proseActive ? getParagraphRangeFromLines(lines, this.editor.selectionStart) : null;
     this.backdrop.innerHTML = window.ScrittoIASpellcheck.buildHighlightHtml(
       this.editor.value, memoryEl.value, fast, focusRange, this.id, searchMarks
     );
-    this.prevLines = this.editor.value.split("\n");
+    this.prevLines = lines;
+    this.prevText = this.editor.value;
     this.prevFocusRange = focusRange;
   }
 
-  /** Finds the smallest changed region between this.prevLines and the
-      current text (matching from both ends), and replaces only that
-      range's DOM nodes in the backdrop -- everything else is untouched. */
-  patchChangedLines(focusRange) {
-    const newLines = this.editor.value.split("\n");
-    const oldLines = this.prevLines;
+  /** Finds the changed region as a character range (cheap: two scans
+      bounded by the edit's position, no allocation of a line array for
+      the whole document -- unlike comparing this.prevLines element by
+      element, which meant re-splitting the entire text into thousands
+      of line-strings on every keystroke regardless of document size).
+      Expands that region out to whole-line boundaries, converts only
+      that small slice to lines, and patches just those backdrop nodes. */
+  patchChangedLines() {
+    const newText = this.editor.value;
+    const oldText = this.prevText;
 
-    let start = 0;
-    const minLen = Math.min(oldLines.length, newLines.length);
-    while (start < minLen && oldLines[start] === newLines[start]) start++;
-    let oldEnd = oldLines.length, newEnd = newLines.length;
-    while (oldEnd > start && newEnd > start && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
-      oldEnd--; newEnd--;
+    const minLen = Math.min(oldText.length, newText.length);
+    let charStart = 0;
+    while (charStart < minLen && oldText[charStart] === newText[charStart]) charStart++;
+    let oldCharEnd = oldText.length, newCharEnd = newText.length;
+    while (
+      oldCharEnd > charStart && newCharEnd > charStart &&
+      oldText[oldCharEnd - 1] === newText[newCharEnd - 1]
+    ) {
+      oldCharEnd--; newCharEnd--;
     }
 
-    if (start === oldEnd && start === newEnd) {
-      // Text is identical -- this was a pure cursor move (click/arrow
-      // keys), not a keystroke. Only the paragraph-focus dimming might
-      // need updating; patch just the lines whose dim state could have
-      // changed instead of doing nothing (or a full rebuild).
-      this.patchDimmingOnly(focusRange);
-      this.prevLines = newLines;
+    const proseActive = document.body.classList.contains("prose-mode");
+
+    if (charStart === oldCharEnd && charStart === newCharEnd) {
+      // No text actually changed -- pure cursor move (click/arrow keys).
+      // Only paragraph-focus dimming might need updating.
+      const lines = this.prevLines; // unchanged, safe to reuse
+      const focusRange = proseActive ? getParagraphRangeFromLines(lines, this.editor.selectionStart) : null;
+      this.patchDimmingOnly(focusRange, lines);
+      this.prevText = newText;
       return;
     }
 
-    // Re-render just the changed slice, with focusRange shifted into that
-    // slice's local (0-based) coordinates -- the math still degrades
-    // correctly if the real focus range lies entirely before or after
-    // this slice (see buildHighlightHtml).
-    const changedText = newLines.slice(start, newEnd).join("\n");
+    // Expand to whole-line (paragraph) boundaries -- scanning is bounded
+    // by distance to the nearest newline from the edit point, not by
+    // total document length.
+    const lineStart = oldText.lastIndexOf("\n", charStart - 1) + 1; // same offset valid in both texts (prefix is identical up to charStart)
+    let oldLineEnd = oldText.indexOf("\n", oldCharEnd);
+    if (oldLineEnd === -1) oldLineEnd = oldText.length;
+    let newLineEnd = newText.indexOf("\n", newCharEnd);
+    if (newLineEnd === -1) newLineEnd = newText.length;
+
+    // Line index of lineStart = how many newlines precede it. Bounded by
+    // the edit's position in the document, same cost class as before,
+    // but a tight char scan (no per-line substring allocation) is
+    // meaningfully cheaper in practice than Array.split for large texts.
+    let startLineIndex = 0;
+    for (let i = 0; i < lineStart; i++) {
+      if (oldText.charCodeAt(i) === 10) startLineIndex++;
+    }
+    const oldSlice = oldText.slice(lineStart, oldLineEnd);
+    const newSlice = newText.slice(lineStart, newLineEnd);
+    const oldSliceLines = oldSlice.split("\n");
+    const newSliceLines = newSlice.split("\n");
+    const oldEndLineIndex = startLineIndex + oldSliceLines.length;
+
+    // Splice the new slice's lines into the cached array in place of the
+    // old ones -- cheaper than re-deriving the whole array, and gives us
+    // an up-to-date lines array for both the focus-range lookup below
+    // and the next diff's baseline.
+    const newLines = this.prevLines.slice(0, startLineIndex)
+      .concat(newSliceLines)
+      .concat(this.prevLines.slice(oldEndLineIndex));
+    const focusRange = proseActive
+      ? getParagraphRangeFromLines(newLines, this.editor.selectionStart)
+      : null;
+
     const localFocusRange = focusRange
-      ? { start: focusRange.start - start, end: focusRange.end - start }
+      ? { start: focusRange.start - startLineIndex, end: focusRange.end - startLineIndex }
       : null;
     const changedHtml = window.ScrittoIASpellcheck.buildHighlightHtml(
-      changedText, memoryEl.value, true, localFocusRange, this.id
+      newSlice, memoryEl.value, true, localFocusRange, this.id
     );
-    this.replaceLineRange(start, oldEnd, changedHtml);
+    this.replaceLineRange(startLineIndex, oldEndLineIndex, changedHtml);
 
     this.prevLines = newLines;
+    this.prevText = newText;
     this.prevFocusRange = focusRange;
   }
 
   /** Text didn't change, but the focused paragraph might have (cursor
       moved) -- re-render just the union of the old and new focus ranges
       so their dim state gets toggled, without touching anything else. */
-  patchDimmingOnly(focusRange) {
+  patchDimmingOnly(focusRange, lines) {
     const prev = this.prevFocusRange;
     const next = focusRange;
     const same = (!prev && !next) || (prev && next && prev.start === next.start && prev.end === next.end);
@@ -301,9 +364,9 @@ class Pane {
     if (next) bounds.push(next.start, next.end);
     if (bounds.length === 0) return;
     const lo = Math.max(0, Math.min(...bounds));
-    const hi = Math.min(this.prevLines.length - 1, Math.max(...bounds));
+    const hi = Math.min(lines.length - 1, Math.max(...bounds));
 
-    const changedText = this.prevLines.slice(lo, hi + 1).join("\n");
+    const changedText = lines.slice(lo, hi + 1).join("\n");
     const localFocusRange = next ? { start: next.start - lo, end: next.end - lo } : null;
     const changedHtml = window.ScrittoIASpellcheck.buildHighlightHtml(
       changedText, memoryEl.value, true, localFocusRange, this.id
@@ -502,11 +565,7 @@ function applySearchHighlight() {
   const marks = searchMatches.map((m, i) => ({
     start: m.start, end: m.end, current: i === searchCurrentIndex,
   }));
-  const proseActive = document.body.classList.contains("prose-mode");
-  const focusRange = proseActive
-    ? getParagraphRange(searchPane.editor.value, searchPane.editor.selectionStart)
-    : null;
-  searchPane.rebuildAll(focusRange, false, marks);
+  searchPane.rebuildAll(false, marks);
 }
 
 function performSearch() {
@@ -935,6 +994,47 @@ commitConfirmBtn.addEventListener("click", async () => {
   } finally {
     commitConfirmBtn.disabled = false;
   }
+});
+
+// ---------- confirm before closing if there are unsaved changes ----------
+const closeConfirmOverlay = document.getElementById("closeConfirmOverlay");
+const closeConfirmMessage = document.getElementById("closeConfirmMessage");
+const closeCancelBtn = document.getElementById("closeCancelBtn");
+const closeDiscardBtn = document.getElementById("closeDiscardBtn");
+const closeSaveBtn = document.getElementById("closeSaveBtn");
+
+function isDirty(pane) {
+  return pane.editor.value !== pane.lastKnownDiskContent;
+}
+
+function askBeforeClose(dirtyPanes) {
+  const names = dirtyPanes.map((p) => p.labelEl.textContent).join(" and ");
+  closeConfirmMessage.textContent = `You have unsaved changes in ${names}. Save before closing?`;
+  closeConfirmOverlay.style.display = "flex";
+
+  // Overwrite (not add) handlers each time, so repeated close attempts
+  // (e.g. Cancel, then try closing again) don't stack duplicate listeners.
+  closeSaveBtn.onclick = async () => {
+    closeConfirmOverlay.style.display = "none";
+    for (const p of dirtyPanes) await p.save();
+    window.scrittoia.confirmClose();
+  };
+  closeDiscardBtn.onclick = () => {
+    closeConfirmOverlay.style.display = "none";
+    window.scrittoia.confirmClose();
+  };
+  closeCancelBtn.onclick = () => {
+    closeConfirmOverlay.style.display = "none";
+  };
+}
+
+window.scrittoia.onBeforeClose(() => {
+  const dirtyPanes = [paneIT, paneEN].filter(isDirty);
+  if (dirtyPanes.length === 0) {
+    window.scrittoia.confirmClose();
+    return;
+  }
+  askBeforeClose(dirtyPanes);
 });
 
 async function init() {
