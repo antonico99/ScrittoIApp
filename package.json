@@ -17,5 +17,10 @@
     "win": {
       "target": "portable"
     }
+  },
+  "dependencies": {
+    "docx": "^9.15.1",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.0"
   }
 }

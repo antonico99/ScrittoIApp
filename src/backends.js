@@ -129,7 +129,7 @@ async function openAiShapedChat(url, { apiKey, model, systemPrompt, messages }) 
 
 const DEFAULT_MODELS = {
   local: "rocinante-fixed",
-  anthropic: "claude-sonnet-4-6",
+  anthropic: "claude-sonnet-5-5",
   openai: "gpt-4o",
   grok: "grok-4",
 };
@@ -166,4 +166,36 @@ async function chat(provider, { model, systemPrompt, messages, ollamaUrl }, apiK
   }
 }
 
-module.exports = { generate, chat, DEFAULT_MODELS };
+/** Live list of models offered by a provider, so the dropdown stays current
+    when new models are released. Returns [{id, label}] (newest first where
+    the provider sorts that way). */
+async function listModels(provider, apiKey, ollamaUrl) {
+  if (provider === "local") {
+    const res = await fetch(`${ollamaUrl || "http://localhost:11434"}/api/tags`);
+    if (!res.ok) throw new Error(`Ollama not reachable (${res.status}).`);
+    const d = await res.json();
+    return (d.models || []).map((m) => ({ id: m.name, label: m.name }));
+  }
+  if (provider === "anthropic") {
+    const res = await fetch("https://api.anthropic.com/v1/models?limit=1000", {
+      headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+    });
+    if (!res.ok) throw new Error(`Model list failed (${res.status}).`);
+    const d = await res.json();
+    return (d.data || []).map((m) => ({ id: m.id, label: m.display_name || m.id }));
+  }
+  const url = provider === "openai" ? "https://api.openai.com/v1/models" : "https://api.x.ai/v1/models";
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } });
+  if (!res.ok) throw new Error(`Model list failed (${res.status}).`);
+  const d = await res.json();
+  let ids = (d.data || []).map((m) => m.id);
+  if (provider === "openai") {
+    ids = ids.filter((id) => /^(gpt|o\d|chatgpt)/.test(id) &&
+      !/(embed|whisper|tts|audio|realtime|transcribe|image|moderation|search|instruct)/.test(id));
+  } else {
+    ids = ids.filter((id) => !/(image|imagine|video|embed)/.test(id));
+  }
+  return ids.sort().reverse().map((id) => ({ id, label: id }));
+}
+
+module.exports = { generate, chat, listModels, DEFAULT_MODELS };

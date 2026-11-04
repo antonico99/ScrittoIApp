@@ -158,6 +158,32 @@ function stripEchoedOverlap(context, generated) {
 
 function flashStatus(msg) { statusEl.textContent = msg; }
 
+// ---------- chapter-at-a-time editing for long manuscripts ----------
+// A book of ~90K words in one textarea + backdrop makes every keystroke slow.
+// Above SEGMENT_MIN_WORDS the pane keeps the WHOLE book in memory (pane.doc)
+// but puts only the current chapter into the editor. Save, Export, search,
+// outline, word totals and commit counts all work on the whole book.
+const SEGMENT_MIN_WORDS = 12000;
+
+/** Start offsets of each chapter segment, or null if the text has no usable
+    chapter structure. The chapter level is the shallowest heading level
+    (#, ##, ###) that occurs at least twice, so "# Title" + many "## Chapter"
+    still splits per chapter. Text before the first chapter is its own segment. */
+function chapterStarts(text) {
+  const heads = [];
+  const re = /^(#{1,3})[ \t]+\S/gm;
+  let m;
+  while ((m = re.exec(text))) heads.push({ level: m[1].length, idx: m.index });
+  let level = 0;
+  for (let L = 1; L <= 3; L++) {
+    if (heads.filter((h) => h.level === L).length >= 2) { level = L; break; }
+  }
+  if (!level) return null;
+  const starts = heads.filter((h) => h.level <= level).map((h) => h.idx);
+  if (starts[0] > 0) starts.unshift(0);
+  return starts;
+}
+
 // ---------- Pane: one editor column (Italian or English) ----------
 class Pane {
   constructor(sectionEl, id) {
@@ -169,6 +195,10 @@ class Pane {
     this.wordCountEl = sectionEl.querySelector(".wordCount");
     this.labelEl = sectionEl.querySelector(".col-label");
     this.filePath = null;
+    this.doc = null; // whole book while in chapter mode (null = editor holds everything)
+    this.segStart = 0; // where the editor's text begins inside this.doc
+    this.segEnd = 0; // where it ended when the segment was loaded
+    this.outsideWords = 0; // words in the rest of the book (not in the editor)
     this.lastKnownDiskContent = null; // used to detect unsaved edits before a pull overwrites the file
     this.spellDebounce = null;
     this.persistDebounce = null;
@@ -187,6 +217,8 @@ class Pane {
     sectionEl.querySelector('[data-action="open"]').addEventListener("click", () => this.open());
     sectionEl.querySelector('[data-action="save"]').addEventListener("click", () => this.save());
     sectionEl.querySelector('[data-action="saveAs"]').addEventListener("click", () => this.saveAs());
+    sectionEl.querySelector('[data-action="importDocx"]').addEventListener("click", () => this.importDocx());
+    sectionEl.querySelector('[data-action="exportDocx"]').addEventListener("click", () => this.exportDocx());
   }
 
   /** Debounced full recheck (dictionary scan) shared by typing, clicking,
@@ -212,13 +244,82 @@ class Pane {
 
   updateWordCount() {
     const selStart = this.editor.selectionStart, selEnd = this.editor.selectionEnd;
-    const total = countWords(this.editor.value);
+    const here = countWords(this.editor.value);
+    const book = this.doc === null ? here : this.outsideWords + here;
+    const scope = this.doc === null ? " words" : " words in chapter";
+    const tail = this.doc === null ? "" : ` · book ${book.toLocaleString()}`;
     if (selEnd > selStart) {
       const selected = countWords(this.editor.value.slice(selStart, selEnd));
-      this.wordCountEl.textContent = `${selected.toLocaleString()} / ${total.toLocaleString()} words`;
+      this.wordCountEl.textContent = `${selected.toLocaleString()} / ${here.toLocaleString()}${scope}${tail}`;
     } else {
-      this.wordCountEl.textContent = `${total.toLocaleString()} words`;
+      this.wordCountEl.textContent = `${here.toLocaleString()}${scope}${tail}`;
     }
+  }
+
+  /** The whole text of the pane (the entire book, not just the visible chapter). */
+  fullText() {
+    return this.doc === null
+      ? this.editor.value
+      : this.doc.slice(0, this.segStart) + this.editor.value + this.doc.slice(this.segEnd);
+  }
+
+  /** Replaces the pane's whole content (open / import / pull / restore).
+      Long books load in chapter mode, starting at chapterIdx. */
+  setDoc(text, chapterIdx = 0) {
+    text = text.replace(/\r\n/g, "\n");
+    const starts = countWords(text) > SEGMENT_MIN_WORDS ? chapterStarts(text) : null;
+    if (!starts) {
+      this.doc = null;
+      this.editor.value = text;
+      this.prevLines = null;
+      this.updateWordCount();
+      this.updateHighlight(false);
+      return;
+    }
+    this.showSegment(text, starts, Math.min(Math.max(0, chapterIdx), starts.length - 1));
+  }
+
+  showSegment(text, starts, i) {
+    this.doc = text;
+    this.segStart = starts[i];
+    this.segEnd = i + 1 < starts.length ? starts[i + 1] : text.length;
+    this.outsideWords = countWords(text.slice(0, this.segStart)) + countWords(text.slice(this.segEnd));
+    this.editor.value = text.slice(this.segStart, this.segEnd);
+    this.prevLines = null;
+    this.editor.parentElement.scrollTop = 0;
+    this.updateWordCount();
+    this.updateHighlight(false);
+  }
+
+  /** Index of the chapter currently in the editor (for remembering position). */
+  currentChapterIndex() {
+    if (this.doc === null) return 0;
+    const starts = chapterStarts(this.fullText());
+    if (!starts) return 0;
+    let idx = 0;
+    starts.forEach((st, i) => { if (st <= this.segStart) idx = i; });
+    return idx;
+  }
+
+  /** Moves the cursor to a character offset in the WHOLE text, switching
+      chapter first if that offset is not in the one being edited. */
+  revealOffset(globalOffset, selEndGlobal) {
+    if (this.doc !== null &&
+        !(globalOffset >= this.segStart && globalOffset <= this.segStart + this.editor.value.length)) {
+      const text = this.fullText();
+      const starts = chapterStarts(text) || [0];
+      let i = 0;
+      starts.forEach((st, k) => { if (st <= globalOffset) i = k; });
+      this.showSegment(text, starts, i);
+    }
+    const base = this.doc === null ? 0 : this.segStart;
+    const a = globalOffset - base;
+    const b = (selEndGlobal === undefined ? globalOffset : selEndGlobal) - base;
+    this.editor.focus();
+    this.editor.setSelectionRange(a, b);
+    const lineIdx = this.editor.value.slice(0, a).split("\n").length - 1;
+    const lineEl = this.backdrop.children[lineIdx];
+    if (lineEl) lineEl.scrollIntoView({ block: "center" });
   }
 
   /** Rebuilds the backdrop (visible text layer) and sizes the invisible
@@ -396,12 +497,14 @@ class Pane {
   }
 
   jumpToLine(lineNum) {
-    const lines = this.editor.value.split("\n");
+    const text = this.fullText();
     let offset = 0;
-    for (let i = 0; i < lineNum; i++) offset += lines[i].length + 1;
-    this.editor.focus();
-    this.editor.setSelectionRange(offset, offset);
-    this.editor.scrollTop = Math.max(0, lineNum * 26 - 100);
+    for (let i = 0; i < lineNum; i++) {
+      const nl = text.indexOf("\n", offset);
+      if (nl === -1) break;
+      offset = nl + 1;
+    }
+    this.revealOffset(offset);
   }
 
   onContextMenu(e) {
@@ -422,27 +525,53 @@ class Pane {
     const res = await window.scrittoia.openMarkdown();
     if (!res) return;
     this.filePath = res.filePath;
-    this.editor.value = res.content;
-    this.lastKnownDiskContent = res.content;
+    this.setDoc(res.content);
+    this.lastKnownDiskContent = this.fullText();
     this.fileLabelEl.textContent = res.filePath.split(/[\\/]/).pop();
-    this.updateWordCount();
-    this.updateHighlight(false);
     if (activePane === this) renderOutline();
     persistState();
   }
 
+  /** Imports a .docx as markdown INTO this pane. It is treated as new
+      unsaved content (no filePath), so the original .md is never
+      overwritten until you choose Save As. */
+  async importDocx() {
+    const res = await window.scrittoia.importDocx();
+    if (!res) return;
+    if (res.error) { flashStatus("Import failed: " + res.error); return; }
+    if (this.fullText().trim() &&
+        !confirm("Replace the current content of this pane with the imported document?")) return;
+    this.filePath = null;
+    this.setDoc(res.content);
+    this.lastKnownDiskContent = "";
+    this.fileLabelEl.textContent = res.name + " (imported — use Save As)";
+    if (activePane === this) renderOutline();
+    persistState();
+    flashStatus("Imported " + res.name);
+  }
+
+  async exportDocx() {
+    const name = this.filePath ? this.filePath.split(/[\\/]/).pop() : "manuscript";
+    const res = await window.scrittoia.exportDocx(this.fullText(), name);
+    if (!res) return;
+    if (res.error) { flashStatus("Export failed: " + res.error); return; }
+    flashStatus("Exported " + res.filePath.split(/[\\/]/).pop());
+  }
+
   async save() {
     if (!this.filePath) return this.saveAs();
-    await window.scrittoia.saveFile(this.filePath, this.editor.value);
-    this.lastKnownDiskContent = this.editor.value;
+    const full = this.fullText();
+    await window.scrittoia.saveFile(this.filePath, full);
+    this.lastKnownDiskContent = full;
     flashStatus(`${this.id.toUpperCase()} saved`);
   }
 
   async saveAs() {
-    const savedPath = await window.scrittoia.saveMarkdownAs(this.editor.value);
+    const full = this.fullText();
+    const savedPath = await window.scrittoia.saveMarkdownAs(full);
     if (savedPath) {
       this.filePath = savedPath;
-      this.lastKnownDiskContent = this.editor.value;
+      this.lastKnownDiskContent = full;
       this.fileLabelEl.textContent = savedPath.split(/[\\/]/).pop();
       persistState();
     }
@@ -450,15 +579,13 @@ class Pane {
 
   /** Silently reloads content from a known path (no dialog) -- used to
       restore both panes automatically on startup. Returns true on success. */
-  async loadFromPath(filePath) {
+  async loadFromPath(filePath, chapterIdx = 0) {
     const content = await window.scrittoia.readFile(filePath);
     if (content === null) return false;
     this.filePath = filePath;
-    this.editor.value = content;
-    this.lastKnownDiskContent = content;
+    this.setDoc(content, chapterIdx);
+    this.lastKnownDiskContent = this.fullText();
     this.fileLabelEl.textContent = filePath.split(/[\\/]/).pop();
-    this.updateWordCount();
-    this.updateHighlight(false);
     return true;
   }
 
@@ -468,10 +595,12 @@ class Pane {
       them rather than silently discarding work. */
   async reloadIfChanged() {
     if (!this.filePath) return;
-    const newContent = await window.scrittoia.readFile(this.filePath);
-    if (newContent === null || newContent === this.lastKnownDiskContent) return;
+    let newContent = await window.scrittoia.readFile(this.filePath);
+    if (newContent === null) return;
+    newContent = newContent.replace(/\r\n/g, "\n");
+    if (newContent === this.lastKnownDiskContent) return;
 
-    const hasUnsavedEdits = this.editor.value !== this.lastKnownDiskContent;
+    const hasUnsavedEdits = this.fullText() !== this.lastKnownDiskContent;
     if (hasUnsavedEdits) {
       const overwrite = confirm(
         `${this.id.toUpperCase()}: the pulled version of this file changed, but you have unsaved edits here.\n\nOverwrite your unsaved edits with the pulled version?`
@@ -479,10 +608,8 @@ class Pane {
       if (!overwrite) return;
     }
 
-    this.editor.value = newContent;
+    this.setDoc(newContent, this.currentChapterIndex());
     this.lastKnownDiskContent = newContent;
-    this.updateWordCount();
-    this.updateHighlight(false);
     if (activePane === this) renderOutline();
   }
 }
@@ -550,21 +677,29 @@ function lineIndexForOffset(text, offset) {
   return text.slice(0, offset).split("\n").length - 1;
 }
 
-function scrollToSearchMatch(index) {
+/** Shows match `index`: switches chapter if needed (long books), paints the
+    highlights for the visible chapter, and puts the cursor on the match. */
+function focusSearchMatch(index) {
   if (!searchPane || !searchMatches[index]) return;
-  const lineIdx = lineIndexForOffset(searchPane.editor.value, searchMatches[index].start);
+  const m = searchMatches[index];
+  searchPane.revealOffset(m.start, m.end);
+  applySearchHighlight();
+  const lineIdx = lineIndexForOffset(searchPane.editor.value, searchPane.editor.selectionStart);
   const lineEl = searchPane.backdrop.children[lineIdx];
-  if (lineEl) lineEl.scrollIntoView({ block: "center", behavior: "smooth" });
-  // Also move the (invisible) textarea's own selection to the match, so
-  // closing the search bar and typing continues from right there.
-  searchPane.editor.setSelectionRange(searchMatches[index].start, searchMatches[index].end);
+  if (lineEl) lineEl.scrollIntoView({ block: "center" });
 }
 
 function applySearchHighlight() {
   if (!searchPane) return;
-  const marks = searchMatches.map((m, i) => ({
-    start: m.start, end: m.end, current: i === searchCurrentIndex,
-  }));
+  // Matches are in whole-book coordinates; paint only those inside the chapter on screen.
+  const base = searchPane.doc === null ? 0 : searchPane.segStart;
+  const len = searchPane.editor.value.length;
+  const marks = [];
+  searchMatches.forEach((m, i) => {
+    if (m.start >= base && m.end <= base + len) {
+      marks.push({ start: m.start - base, end: m.end - base, current: i === searchCurrentIndex });
+    }
+  });
   searchPane.rebuildAll(false, marks);
 }
 
@@ -575,7 +710,7 @@ function performSearch() {
   searchCurrentIndex = -1;
 
   if (query) {
-    const text = searchPane.editor.value;
+    const text = searchPane.fullText();
     const lowerText = text.toLowerCase();
     const lowerQuery = query.toLowerCase();
     let idx = 0;
@@ -589,16 +724,15 @@ function performSearch() {
   }
 
   updateSearchCount();
-  applySearchHighlight();
-  if (searchCurrentIndex >= 0) scrollToSearchMatch(searchCurrentIndex);
+  if (searchCurrentIndex >= 0) focusSearchMatch(searchCurrentIndex);
+  else applySearchHighlight();
 }
 
 function goToSearchMatch(delta) {
   if (searchMatches.length === 0) return;
   searchCurrentIndex = (searchCurrentIndex + delta + searchMatches.length) % searchMatches.length;
   updateSearchCount();
-  applySearchHighlight();
-  scrollToSearchMatch(searchCurrentIndex);
+  focusSearchMatch(searchCurrentIndex);
 }
 
 function openSearch() {
@@ -674,14 +808,17 @@ function parseOutline(text) {
     if (m) raw.push({ level: m[1].length, title: m[2], line: i });
   });
   if (raw.length === 0) return [];
+  // words-per-line prefix sums: section counts become O(1) (matters at 90K words)
+  const prefix = new Array(lines.length + 1);
+  prefix[0] = 0;
+  for (let i = 0; i < lines.length; i++) prefix[i + 1] = prefix[i] + countWords(lines[i]);
 
   const nodes = raw.map((h, i) => {
     let endLine = lines.length;
     for (let j = i + 1; j < raw.length; j++) {
       if (raw[j].level <= h.level) { endLine = raw[j].line; break; }
     }
-    const sectionText = lines.slice(h.line + 1, endLine).join("\n");
-    return { ...h, wordCount: countWords(sectionText), children: [] };
+    return { ...h, wordCount: prefix[endLine] - prefix[h.line + 1], children: [] };
   });
 
   const root = [];
@@ -695,7 +832,7 @@ function parseOutline(text) {
 }
 
 function renderOutline() {
-  const root = parseOutline(activePane.editor.value);
+  const root = parseOutline(activePane.fullText());
   outlineList.innerHTML = "";
   const total = root.reduce((s, n) => s + n.wordCount, 0);
   totalWordsEl.textContent = total ? `${activePane.id.toUpperCase()} · ${total.toLocaleString()} words` : activePane.id.toUpperCase();
@@ -730,10 +867,53 @@ function refreshApiKeySection() {
     : "model name for this provider's API";
 }
 
-providerEl.addEventListener("change", () => { refreshApiKeySection(); persistState(); });
+/** Fills the model dropdown from the provider's live list. The text field
+    below stays editable, so any model name can still be typed. */
+const modelSelect = document.getElementById("modelSelect");
+
+async function refreshModelList() {
+  const provider = providerEl.value;
+  const { models, error } = await window.scrittoia.listModels(provider);
+  if (provider !== providerEl.value) return; // user switched meanwhile
+  modelSelect.innerHTML = "";
+  if (!models.length) {
+    modelSelect.style.display = "none";
+    modelHint.textContent = error ? `Couldn't load the model list (${error}) — type a model name` : modelHint.textContent;
+    return;
+  }
+  const cur = currentModel();
+  const ids = models.map((m) => m.id);
+  if (cur && !ids.includes(cur)) {
+    const o = document.createElement("option");
+    o.value = cur;
+    o.textContent = `${cur} (not in provider list)`;
+    modelSelect.appendChild(o);
+  }
+  for (const m of models) {
+    const o = document.createElement("option");
+    o.value = m.id;
+    o.textContent = m.label !== m.id ? `${m.label} — ${m.id}` : m.id;
+    modelSelect.appendChild(o);
+  }
+  modelSelect.value = cur || models[0].id;
+  modelSelect.style.display = "";
+  modelHint.textContent = `${models.length} models available — pick one above, or type any name below`;
+}
+
+modelSelect.addEventListener("change", () => {
+  modelNameInput.value = modelSelect.value;
+  modelOverrides[providerEl.value] = modelSelect.value;
+  persistState();
+});
+
+providerEl.addEventListener("change", () => { refreshApiKeySection(); refreshModelList(); persistState(); });
+document.getElementById("refreshModelsBtn").addEventListener("click", refreshModelList);
 
 modelNameInput.addEventListener("input", () => {
   modelOverrides[providerEl.value] = modelNameInput.value.trim();
+  if ([...modelSelect.options].some((o) => o.value === modelOverrides[providerEl.value])) {
+    modelSelect.value = modelOverrides[providerEl.value];
+  }
   persistState();
 });
 
@@ -747,6 +927,7 @@ saveKeyBtn.addEventListener("click", async () => {
   await window.scrittoia.setApiKey(providerEl.value, key);
   apiKeyInput.value = "";
   await refreshKeyStatus();
+  refreshModelList();
   flashStatus(`${PROVIDER_LABELS[providerEl.value]} key saved`);
 });
 
@@ -861,6 +1042,8 @@ function persistState() {
   window.scrittoia.saveState({
     filePathIT: paneIT.filePath,
     filePathEN: paneEN.filePath,
+    chapterIT: paneIT.currentChapterIndex(),
+    chapterEN: paneEN.currentChapterIndex(),
     memory: memoryEl.value,
     sceneStage: sceneStageEl.value,
     provider: providerEl.value,
@@ -883,7 +1066,7 @@ function commitTimestamp() {
 
 function buildCommitMessage() {
   const parts = [commitTimestamp()];
-  parts.push(`IT: ${countWords(paneIT.editor.value).toLocaleString()} words, EN: ${countWords(paneEN.editor.value).toLocaleString()} words`);
+  parts.push(`IT: ${countWords(paneIT.fullText()).toLocaleString()} words, EN: ${countWords(paneEN.fullText()).toLocaleString()} words`);
   if (commitLabelEl.value) parts.push(`[${commitLabelEl.value}]`);
   if (commitCommentEl.value.trim()) parts.push(commitCommentEl.value.trim());
   return parts.join(" | ");
@@ -1004,7 +1187,7 @@ const closeDiscardBtn = document.getElementById("closeDiscardBtn");
 const closeSaveBtn = document.getElementById("closeSaveBtn");
 
 function isDirty(pane) {
-  return pane.editor.value !== pane.lastKnownDiskContent;
+  return pane.fullText() !== pane.lastKnownDiskContent;
 }
 
 function askBeforeClose(dirtyPanes) {
@@ -1048,6 +1231,7 @@ async function init() {
   if (state.projectFolder) projectFolder = state.projectFolder;
 
   await refreshKeyStatus();
+  refreshModelList();
   refreshApiKeySection();
 
   await window.ScrittoIASpellcheck.loadDictionary();
@@ -1058,8 +1242,8 @@ async function init() {
   }
 
   // Auto-restore both documents from the last session, if they still exist.
-  if (state.filePathIT) await paneIT.loadFromPath(state.filePathIT);
-  if (state.filePathEN) await paneEN.loadFromPath(state.filePathEN);
+  if (state.filePathIT) await paneIT.loadFromPath(state.filePathIT, state.chapterIT || 0);
+  if (state.filePathEN) await paneEN.loadFromPath(state.filePathEN, state.chapterEN || 0);
 
   bothPanes((p) => { p.updateWordCount(); p.updateHighlight(false); });
   updateSingleViewVisibility(activePane);

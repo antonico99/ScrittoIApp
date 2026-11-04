@@ -41,6 +41,8 @@
             <button data-action="open">Open…</button>
             <button data-action="save">Save</button>
             <button data-action="saveAs">Save As…</button>
+            <button data-action="importDocx" title="Import a Word .docx (bold, italic, headings)">Import .docx</button>
+            <button data-action="exportDocx" title="Export this pane as a Word .docx">Export .docx</button>
             <span class="fileLabel muted"></span>
             <span class="spacer"></span>
             <span class="wordCount muted"></span>
@@ -59,6 +61,8 @@
             <button data-action="open">Open…</button>
             <button data-action="save">Save</button>
             <button data-action="saveAs">Save As…</button>
+            <button data-action="importDocx" title="Import a Word .docx (bold, italic, headings)">Import .docx</button>
+            <button data-action="exportDocx" title="Export this pane as a Word .docx">Export .docx</button>
             <span class="fileLabel muted"></span>
             <span class="spacer"></span>
             <span class="wordCount muted"></span>
@@ -87,7 +91,11 @@
       </div>
 
       <div class="row" style="margin-top:6px;">
-        <input id="modelNameInput" type="text" placeholder="model name" />
+        <select id="modelSelect" style="display:none;"></select>
+        <button id="refreshModelsBtn" title="Reload the model list from the provider">↻</button>
+      </div>
+      <div class="row" style="margin-top:4px;">
+        <input id="modelNameInput" type="text" placeholder="model name (or type any)" />
       </div>
       <div id="modelHint" class="muted"></div>
 

@@ -4,6 +4,7 @@ const fs = require("fs/promises");
 const fssync = require("fs");
 const ai = require("./backends");
 const git = require("./gitCommit");
+const docxc = require("./docxConvert");
 
 const configDir = path.join(app.getPath("userData"), "scrittoia-config");
 const keysFile = path.join(configDir, "keys.enc");
@@ -70,6 +71,34 @@ ipcMain.handle("dialog:saveMarkdownAs", async (_e, content) => {
   if (res.canceled || !res.filePath) return null;
   await fs.writeFile(res.filePath, content, "utf8");
   return res.filePath;
+});
+
+ipcMain.handle("dialog:importDocx", async () => {
+  const res = await dialog.showOpenDialog({
+    properties: ["openFile"],
+    filters: [{ name: "Word document", extensions: ["docx"] }],
+  });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  try {
+    const content = await docxc.docxToMarkdown(await fs.readFile(res.filePaths[0]));
+    return { name: path.basename(res.filePaths[0]), content };
+  } catch (e) {
+    return { error: String(e.message || e) };
+  }
+});
+
+ipcMain.handle("dialog:exportDocx", async (_e, markdown, suggestedName) => {
+  const res = await dialog.showSaveDialog({
+    defaultPath: (suggestedName || "manuscript").replace(/\.[^.]+$/, "") + ".docx",
+    filters: [{ name: "Word document", extensions: ["docx"] }],
+  });
+  if (res.canceled || !res.filePath) return null;
+  try {
+    await fs.writeFile(res.filePath, await docxc.markdownToDocx(markdown));
+    return { filePath: res.filePath };
+  } catch (e) {
+    return { error: String(e.message || e) };
+  }
 });
 
 ipcMain.handle("file:save", async (_e, filePath, content) => {
@@ -154,6 +183,16 @@ async function resolveApiKey(provider) {
     return null;
   }
 }
+
+ipcMain.handle("ai:listModels", async (_e, provider, ollamaUrl) => {
+  const apiKey = await resolveApiKey(provider);
+  if (provider !== "local" && !apiKey) return { models: [], error: "no API key saved yet" };
+  try {
+    return { models: await ai.listModels(provider, apiKey, ollamaUrl), error: null };
+  } catch (e) {
+    return { models: [], error: String(e.message || e) };
+  }
+});
 
 ipcMain.handle("ai:generate", async (_e, provider, opts) => {
   const apiKey = await resolveApiKey(provider);

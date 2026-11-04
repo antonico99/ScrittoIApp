@@ -69,6 +69,27 @@ VSCode or Node required on the machine that runs it.
   browser-origin requests, and keeps API keys away from any web content
   entirely.
 
+## Long manuscripts (chapter mode)
+
+When a file is longer than about 12,000 words and has chapter headings, ScrittoIA keeps the whole book in memory but shows **one chapter at a time** in the editor, which keeps typing fast at 90,000+ words. Chapters are split at the shallowest heading level that occurs at least twice (`#`, or `##` if the book has one `# Title` followed by `## Chapter` headings).
+
+- Click a chapter or scene in the outline to switch; your edits to the previous chapter are kept automatically.
+- The word counter shows the chapter and the whole book. Save, Save As, Export .docx, Import .docx, Commit & Push counts, the outline and search always work on the **entire book**. Search jumps between chapters.
+- The chapter you were in is restored when you reopen the app.
+- Short files behave exactly as before (the whole text in the editor).
+
+## Word (.docx) Import / Export
+
+Each pane has **Import .docx** and **Export .docx** buttons.
+
+- **Import** converts a Word file to markdown: Heading 1-3 (and Title) become `#`/`##`/`###`, italic becomes `*italic*`, bold becomes `**bold**`, and punctuation (curly quotes, dashes, ellipses, accents) is kept as is. Underline, colors, fonts, images, tables, comments and tracked changes are dropped. The text lands in the pane as unsaved content: use **Save As** to store it as .md; the original .docx is never touched.
+- **Export** builds a new .docx from the pane: real Word Heading 1-3 styles, real italic and bold, Times New Roman 12pt, justified paragraphs with a first-line indent, and `* * *` / `---` lines as centered scene breaks. Word's Navigation pane and Amazon KDP's chapter detection both pick up the headings.
+- It always writes a fresh file; it does not edit an existing .docx in place.
+
+## Model list stays current
+
+The model field is a dropdown fed live by the provider (Anthropic, OpenAI and xAI `/models` endpoints; Ollama's installed models for the local option). It refreshes when you switch provider, after saving a key, at startup, and with the ↻ button, so new releases appear without an app update. You can still type any model name by hand, and the hint warns if your saved model is no longer offered.
+
 ## Local model setup
 
 Same as before — install [Ollama](https://ollama.com), pull/fix a model

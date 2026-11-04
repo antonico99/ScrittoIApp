@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("scrittoia", {
+  importDocx: () => ipcRenderer.invoke("dialog:importDocx"),
+  exportDocx: (md, name) => ipcRenderer.invoke("dialog:exportDocx", md, name),
   openMarkdown: () => ipcRenderer.invoke("dialog:openMarkdown"),
   saveMarkdownAs: (content) => ipcRenderer.invoke("dialog:saveMarkdownAs", content),
   saveFile: (filePath, content) => ipcRenderer.invoke("file:save", filePath, content),
@@ -10,6 +12,7 @@ contextBridge.exposeInMainWorld("scrittoia", {
   saveState: (state) => ipcRenderer.invoke("state:save", state),
 
   setApiKey: (provider, key) => ipcRenderer.invoke("keys:set", provider, key),
+  listModels: (provider, ollamaUrl) => ipcRenderer.invoke("ai:listModels", provider, ollamaUrl),
   getKeyStatus: () => ipcRenderer.invoke("keys:getStatus"),
   getApiKey: (provider) => ipcRenderer.invoke("keys:get", provider),
 
