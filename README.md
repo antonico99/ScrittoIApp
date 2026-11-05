@@ -78,6 +78,21 @@ When a file is longer than about 12,000 words and has chapter headings, ScrittoI
 - The chapter you were in is restored when you reopen the app.
 - Short files behave exactly as before (the whole text in the editor).
 
+## Translate chapter (Italian to English)
+
+The **Translate chapter ⇠ IT** button in the English toolbar translates the Italian chapter you are in (the one on screen in chapter mode, otherwise the one around the cursor) into American English and puts it in the English pane.
+
+- The chapter is translated in chunks of whole paragraphs (about 350 words with a local model, 700 with a cloud model). Each chunk sees the previous passage and its translation for continuity. Progress shows in the status bar, and each finished chunk appears in the English pane right away.
+- The English chapter is matched by its heading: an existing chapter with the same heading is replaced; otherwise the new one is inserted in book order. Italics (`*...*`), headings and paragraph breaks are kept.
+- The prompt asks for a literal, faithful translation with curly quotes and American punctuation. Only the "FIXED SPELLINGS" section of the lorebook (or the first 2,000 characters if there is no such section) is sent with each chunk, which keeps cost down.
+- Click the button again to stop; the parts already translated stay. If a chunk comes back much shorter or longer than its source, a warning asks you to check it.
+- Do not edit the English pane while it translates. Use **Save** afterwards (Save As if the English pane has no file yet).
+
+### Translation Brief and chat access to the manuscript
+
+- **Translation Brief** (right panel, below the lorebook) holds your standing instructions for translating: faithful and literal, keep the dread, no AI-isms, plain American English, and so on. It starts with a default text you can edit freely; it is saved with your settings and sent with every translated chunk. The app also adds a one-line voice reminder from the chapter title (LOG = Kaspar's Log, ITERATION, CYCLE, the 1428 fragments, THE + noun = Nora chapter).
+- **Chat reads** (dropdown above the chat box): the chat can read nothing, the active pane's current chapter, the Italian chapter, the English chapter, or both. If you have text selected in a pane, the selection is sent instead of the whole chapter. Long chapters are cut to the part around your cursor (about 10,000 characters in total with a local model, 30,000 with a cloud model). Use "both" to ask things like "does the English match the Italian here?".
+
 ## Word (.docx) Import / Export
 
 Each pane has **Import .docx** and **Export .docx** buttons.

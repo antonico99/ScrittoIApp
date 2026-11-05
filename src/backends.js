@@ -1,10 +1,23 @@
-function buildPrompt({ mode, context, memory, sceneStage, instruction, selectedText }) {
+function buildPrompt({ mode, context, memory, sceneStage, instruction, selectedText, sourceText, previousSource, previousTarget, translationBrief, chapterKind }) {
   const parts = [];
   if (memory?.trim()) parts.push(`[STORY MEMORY / STYLE NOTES]\n${memory.trim()}`);
   if (sceneStage?.trim()) parts.push(`[CURRENT SCENE STAGE]\n${sceneStage.trim()}`);
   if (instruction?.trim()) parts.push(`[INSTRUCTION]\n${instruction.trim()}`);
 
-  if (mode === "rewrite") {
+  if (mode === "translate") {
+    if (previousSource && previousTarget) {
+      parts.push(
+        `[PREVIOUS PASSAGE — ITALIAN (already translated, for continuity only)]\n${previousSource}`,
+        `[PREVIOUS PASSAGE — ENGLISH (your translation, for continuity only)]\n${previousTarget}`
+      );
+    }
+    if (translationBrief?.trim()) parts.push(`[TRANSLATION BRIEF FROM THE AUTHOR — follow it]\n${translationBrief.trim()}`);
+    if (chapterKind?.trim()) parts.push(`[THIS CHAPTER]\n${chapterKind.trim()}`);
+    parts.push(`[ITALIAN TEXT]\n${sourceText ?? ""}`);
+    parts.push(
+      "[TASK]\nTranslate ONLY the text marked [ITALIAN TEXT] into American English. Be as literal and faithful as possible: keep the sentence structure, rhythm, punctuation choices, paragraph breaks and every detail; add nothing, omit nothing, do not summarize, do not explain. Keep markdown exactly: *italic* stays *italic*, **bold** stays **bold**, lines starting with # stay headings. Use curly quotes “ ” (and ‘ ’ nested) with American punctuation inside the quotes. Keep names and fixed terms exactly as in the story memory (for example Böögg, Sechseläuten, Praz-Sèche). Leave lines in other languages (Swiss German, French, patois) unchanged. Output only the English translation, no commentary, no notes."
+    );
+  } else if (mode === "rewrite") {
     parts.push(`[SURROUNDING CONTEXT]\n${context}`);
     parts.push(`[PASSAGE TO REWRITE]\n${selectedText ?? ""}`);
     parts.push(
@@ -19,18 +32,30 @@ function buildPrompt({ mode, context, memory, sceneStage, instruction, selectedT
   return parts.join("\n\n");
 }
 
+/** fetch() to Ollama with a readable error when the server isn't running. */
+async function ollamaFetch(url, init) {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new Error(
+      `Can't reach Ollama at ${new URL(url).origin}. Start the Ollama app (or run 'ollama serve') and try again.`
+    );
+  }
+}
+
 async function ollamaGenerate({ baseUrl, model, ...opts }) {
   const prompt = buildPrompt(opts);
-  const res = await fetch(`${baseUrl}/api/generate`, {
+  const res = await ollamaFetch(`${baseUrl}/api/generate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       model,
       prompt,
       stream: false,
-      options: { num_predict: opts.maxTokens || 400 },
+      options: { num_predict: opts.maxTokens || 400, num_ctx: 8192 }, // room for lorebook + scene text
     }),
   });
+  if (res.status === 404) throw new Error(`Model '${model}' not found in Ollama. Check the name with 'ollama list'.`);
   if (!res.ok) {
     throw new Error(
       `Ollama request failed (${res.status}). Is 'ollama serve' running and is '${model}' pulled?`
@@ -41,18 +66,20 @@ async function ollamaGenerate({ baseUrl, model, ...opts }) {
 }
 
 async function ollamaChat({ baseUrl, model, systemPrompt, messages }) {
-  const res = await fetch(`${baseUrl}/api/chat`, {
+  const res = await ollamaFetch(`${baseUrl}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       model,
       stream: false,
+      options: { num_ctx: 8192 },
       messages: [
         ...(systemPrompt?.trim() ? [{ role: "system", content: systemPrompt }] : []),
         ...messages,
       ],
     }),
   });
+  if (res.status === 404) throw new Error(`Model '${model}' not found in Ollama. Check the name with 'ollama list'.`);
   if (!res.ok) throw new Error(`Ollama chat request failed (${res.status}).`);
   const data = await res.json();
   return (data.message?.content || "").trim();
@@ -171,7 +198,7 @@ async function chat(provider, { model, systemPrompt, messages, ollamaUrl }, apiK
     the provider sorts that way). */
 async function listModels(provider, apiKey, ollamaUrl) {
   if (provider === "local") {
-    const res = await fetch(`${ollamaUrl || "http://localhost:11434"}/api/tags`);
+    const res = await ollamaFetch(`${ollamaUrl || "http://localhost:11434"}/api/tags`);
     if (!res.ok) throw new Error(`Ollama not reachable (${res.status}).`);
     const d = await res.json();
     return (d.models || []).map((m) => ({ id: m.name, label: m.name }));

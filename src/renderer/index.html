@@ -63,6 +63,7 @@
             <button data-action="saveAs">Save As…</button>
             <button data-action="importDocx" title="Import a Word .docx (bold, italic, headings)">Import .docx</button>
             <button data-action="exportDocx" title="Export this pane as a Word .docx">Export .docx</button>
+            <button data-action="translateChapter" title="Translate the current Italian chapter into this pane">Translate chapter ⇠ IT</button>
             <span class="fileLabel muted"></span>
             <span class="spacer"></span>
             <span class="wordCount muted"></span>
@@ -105,6 +106,9 @@
       <div class="pane-header">Story Memory / Lorebook</div>
       <textarea id="memory" rows="12" placeholder="Characters, voices, world facts…"></textarea>
 
+      <div class="pane-header">Translation Brief</div>
+      <textarea id="translationBrief" rows="9" placeholder="How the English translation should read…"></textarea>
+
       <div class="pane-header">Instruction (optional)</div>
       <input id="instruction" type="text" placeholder="e.g. more visceral" />
 
@@ -114,6 +118,15 @@
 
       <div class="pane-header">Chat</div>
       <div id="chatHistory"></div>
+      <div class="row" style="margin-bottom:4px;">
+        <select id="chatSees" title="Which manuscript text the chat can read">
+          <option value="none">Chat reads: no manuscript text</option>
+          <option value="active">Chat reads: active pane, current chapter</option>
+          <option value="it">Chat reads: Italian, current chapter</option>
+          <option value="en">Chat reads: English, current chapter</option>
+          <option value="both">Chat reads: Italian + English chapters</option>
+        </select>
+      </div>
       <div class="row">
         <input id="chatInput" type="text" placeholder="Ask something…" />
         <button id="chatSendBtn">Send</button>

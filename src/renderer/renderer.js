@@ -35,6 +35,25 @@ const modelHint = document.getElementById("modelHint");
 
 const memoryEl = document.getElementById("memory");
 const sceneStageEl = document.getElementById("sceneStage");
+const translationBriefEl = document.getElementById("translationBrief");
+const chatSeesEl = document.getElementById("chatSees");
+
+const DEFAULT_TRANSLATION_BRIEF = `Translate as literally as natural English allows: keep the sentence order, rhythm, repetitions, fragments and the author's punctuation (dashes, ellipses, short sentences).
+Keep the dread. The horror comes from quiet, clinical understatement: do not explain, soften or add anything the Italian leaves unsaid. Keep sensory and bodily detail exact and concrete; never generalize it.
+Avoid AI-isms and stock phrasing: no "a testament to", "tapestry", "shiver down her spine", "little did she know", "couldn't help but", no filler hedges ("somehow", "seemed to", "almost") unless the Italian has them. Do not add adjectives, similes, transitions or summarizing sentences.
+Plain, concrete American English. Match the narrator's register for the chapter type. If the Italian is awkward on purpose, keep it awkward; do not over-polish.
+Keep *italics* (Elara's voice) and all headings. Leave Swiss German, French and patois lines unchanged.`;
+
+/** Short voice reminder derived from the chapter title (the book's naming scheme). */
+function chapterKindHint(title) {
+  const t = (title || "").replace(/^#+\s*/, "").trim().toUpperCase();
+  if (/^LOG \d/.test(t)) return "A Log by Kaspar: first person, retrospective, clinical and sceptical, an engineer explaining. Keep it precise and dry.";
+  if (/^ITERATION \d/.test(t)) return "An Iteration by Kaspar: first person, fractured and short. Keep the fragments and breaks exactly.";
+  if (/^CYCLE \d/.test(t)) return "A Cycle: third person, past, Nora and Kaspar's life together before La Source.";
+  if (/^(LE SONGE|L'AVEU|LE CACHOT|LE VERGER|LA CENDRE)$/.test(t)) return "A fragment from 1428: third person, past, the demon narrator (never revealed); short, stark, ritual. Keep the one Old French word exactly as written.";
+  if (/^THE /.test(t)) return "A Nora chapter: third person, past, a cool observing narrator; keep the one detail that knows more than the scene.";
+  return "";
+}
 const instructionEl = document.getElementById("instruction");
 const generateBtn = document.getElementById("generateBtn");
 const rewriteBtn = document.getElementById("rewriteBtn");
@@ -219,6 +238,8 @@ class Pane {
     sectionEl.querySelector('[data-action="saveAs"]').addEventListener("click", () => this.saveAs());
     sectionEl.querySelector('[data-action="importDocx"]').addEventListener("click", () => this.importDocx());
     sectionEl.querySelector('[data-action="exportDocx"]').addEventListener("click", () => this.exportDocx());
+    const trBtn = sectionEl.querySelector('[data-action="translateChapter"]');
+    if (trBtn) trBtn.addEventListener("click", () => translateCurrentChapter(trBtn));
   }
 
   /** Debounced full recheck (dictionary scan) shared by typing, clicking,
@@ -993,6 +1014,166 @@ rewriteBtn.addEventListener("click", async () => {
   }
 });
 
+
+// ---------- translate the Italian chapter into the English pane ----------
+let translating = false;
+let translateAbort = false;
+
+const wordsOf = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
+
+/** The chapter the Italian pane is "in": the chapter on screen in chapter
+    mode, otherwise the chapter around the cursor. Returns {title, text}. */
+function currentChapterText(pane) {
+  let text;
+  if (pane.doc !== null) {
+    text = pane.editor.value;
+  } else {
+    const full = pane.editor.value;
+    const starts = chapterStarts(full);
+    if (!starts) {
+      text = full;
+    } else {
+      const cur = pane.editor.selectionStart;
+      let i = 0;
+      starts.forEach((st, k) => { if (st <= cur) i = k; });
+      text = full.slice(starts[i], i + 1 < starts.length ? starts[i + 1] : full.length);
+    }
+  }
+  text = text.trim();
+  const first = text.split("\n")[0];
+  return { title: /^#{1,3}\s/.test(first) ? first.trim() : null, text };
+}
+
+/** Takes the glossary part of the lorebook for translation (cheaper than
+    sending all of it with every chunk). */
+function translationGlossary() {
+  const mem = memoryEl.value;
+  const m = mem.match(/^##\s*FIXED SPELLINGS[^\n]*\n([\s\S]*?)(?=^##\s|$(?![\s\S]))/im);
+  return m ? m[0].trim() : mem.slice(0, 2000);
+}
+
+/** Splits chapter body into chunks of whole paragraphs (~maxWords each). */
+function chunkParagraphs(body, maxWords) {
+  const paras = body.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  const chunks = [];
+  let cur = [], n = 0;
+  for (const p of paras) {
+    const w = wordsOf(p);
+    if (cur.length && n + w > maxWords) { chunks.push(cur.join("\n\n")); cur = []; n = 0; }
+    cur.push(p); n += w;
+  }
+  if (cur.length) chunks.push(cur.join("\n\n"));
+  return chunks;
+}
+
+/** Puts `block` (a whole chapter, heading included) into `pane`, replacing the
+    chapter with the same heading, or inserting it in book order, and shows it. */
+function placeChapter(pane, title, block, orderTitles) {
+  const text = pane.fullText();
+  block = block.trim() + "\n\n";
+  let out;
+  // Split the English text at headings of the same level as this chapter's
+  // heading (or shallower). Works even if it holds just one chapter so far.
+  const lvl = title ? title.match(/^#+/)[0].length : 0;
+  let segs = [];
+  if (lvl && text.trim()) {
+    const starts = [];
+    const re = /^(#{1,3})[ \t]+\S/gm;
+    let m;
+    while ((m = re.exec(text))) if (m[1].length <= lvl) starts.push(m.index);
+    if (starts.length && starts[0] > 0) starts.unshift(0);
+    segs = starts.map((st, i) => {
+      const en = i + 1 < starts.length ? starts[i + 1] : text.length;
+      const nl = text.indexOf("\n", st);
+      return { st, en, head: text.slice(st, nl === -1 || nl > en ? en : nl).trim() };
+    });
+  }
+  if (!text.trim()) {
+    out = block;
+  } else if (!segs.length) {
+    out = text.replace(/\s*$/, "\n\n") + block;
+  } else {
+    const hit = segs.find((g) => g.head === title);
+    if (hit) {
+      out = text.slice(0, hit.st) + block + text.slice(hit.en);
+    } else {
+      const myIdx = orderTitles.indexOf(title);
+      const after = myIdx === -1 ? null : segs.find((g) => {
+        const k = orderTitles.indexOf(g.head);
+        return k !== -1 && k > myIdx;
+      });
+      out = after ? text.slice(0, after.st) + block + text.slice(after.st)
+                  : text.replace(/\s*$/, "\n\n") + block;
+    }
+  }
+  const at = title ? out.indexOf("\n" + title + "\n") + 1 || (out.startsWith(title + "\n") ? 0 : -1) : -1;
+  const starts2 = chapterStarts(out);
+  const idx = starts2 && at >= 0 ? Math.max(0, starts2.filter((st) => st <= at).length - 1) : 0;
+  pane.setDoc(out, idx);
+  if (at >= 0) pane.revealOffset(at);
+}
+
+async function translateCurrentChapter(btn) {
+  if (translating) { translateAbort = true; btn.textContent = "Stopping…"; return; }
+  const src = currentChapterText(paneIT);
+  if (!src.text) { alert("The Italian pane is empty."); return; }
+  const lines = src.text.split("\n");
+  const hasHeading = !!src.title;
+  const body = (hasHeading ? lines.slice(1) : lines).join("\n").trim();
+  const provider = providerEl.value;
+  const chunks = chunkParagraphs(body, provider === "local" ? 350 : 700);
+  const orderTitles = paneIT.fullText().split("\n").filter((l) => /^#{1,3}\s/.test(l)).map((l) => l.trim());
+  const glossary = translationGlossary();
+
+  translating = true; translateAbort = false;
+  btn.textContent = "Stop translation";
+  const done = [];
+  const suspicious = [];
+  try {
+    let prevSrc = "", prevDst = "";
+    for (let i = 0; i < chunks.length; i++) {
+      if (translateAbort) break;
+      flashStatus(`translating ${i + 1}/${chunks.length}…`);
+      const w = wordsOf(chunks[i]);
+      const lastPara = (t) => t.split(/\n{2,}/).slice(-1)[0];
+      let out = await window.scrittoia.generate(provider, {
+        mode: "translate",
+        sourceText: chunks[i],
+        previousSource: prevSrc,
+        previousTarget: prevDst,
+        memory: glossary,
+        translationBrief: translationBriefEl.value,
+        chapterKind: chapterKindHint(src.title),
+        instruction: instructionEl.value,
+        model: currentModel(),
+        maxTokens: Math.min(4096, Math.ceil(w * 2.4) + 200),
+      });
+      out = out.replace(/^```[a-z]*\n?|```$/g, "").trim();
+      out = out.replace(/^(here('s| is)[^\n]*|sure[^\n]*|translation:?)\n+/i, "").trim();
+      const ratio = wordsOf(out) / Math.max(1, w);
+      if (ratio < 0.6 || ratio > 1.4) suspicious.push(i + 1);
+      done.push(out);
+      prevSrc = lastPara(chunks[i]); prevDst = lastPara(out);
+      const block = (hasHeading ? src.title + "\n\n" : "") + done.join("\n\n");
+      placeChapter(paneEN, src.title, block, orderTitles);
+    }
+    const stopped = translateAbort;
+    flashStatus(stopped ? `stopped after ${done.length}/${chunks.length} parts` : "translation done");
+    if (suspicious.length) {
+      alert(`Check part${suspicious.length > 1 ? "s" : ""} ${suspicious.join(", ")}: the English length differs a lot from the Italian (text may be cut, added or summarized).`);
+    }
+  } catch (err) {
+    flashStatus("error");
+    alert(err.message + (done.length ? `\n\nParts 1–${done.length} were already placed in the English pane.` : ""));
+  } finally {
+    translating = false; translateAbort = false;
+    btn.textContent = "Translate chapter ⇠ IT";
+    paneEN.updateWordCount();
+    if (activePane === paneEN) renderOutline();
+    persistState();
+  }
+}
+
 // ---------- chat ----------
 function renderChat() {
   chatHistoryEl.innerHTML = "";
@@ -1003,6 +1184,37 @@ function renderChat() {
     chatHistoryEl.appendChild(div);
   }
   chatHistoryEl.scrollTop = chatHistoryEl.scrollHeight;
+}
+
+/** Manuscript text the chat is allowed to read (set by the dropdown above the
+    chat box): the selection if there is one, otherwise the current chapter,
+    cut to a window around the cursor if it is too long for the model. */
+function chatManuscriptContext() {
+  const mode = chatSeesEl.value;
+  if (mode === "none") return "";
+  const panes = mode === "both" ? [paneIT, paneEN] : mode === "it" ? [paneIT] : mode === "en" ? [paneEN] : [activePane];
+  const total = providerEl.value === "local" ? 10000 : 30000;
+  const cap = Math.floor(total / panes.length);
+  const out = [];
+  for (const pane of panes) {
+    const name = pane.id === "it" ? "ITALIAN" : "ENGLISH";
+    const sel = pane.editor.value.slice(pane.editor.selectionStart, pane.editor.selectionEnd).trim();
+    let text, what, off;
+    if (sel) { text = sel; what = "selected passage"; off = 0; }
+    else {
+      text = currentChapterText(pane).text; what = "current chapter";
+      off = Math.min(pane.editor.selectionStart, text.length);
+    }
+    if (!text) continue;
+    let cut = "";
+    if (text.length > cap) {
+      const start = Math.max(0, Math.min(off - Math.floor(cap / 2), text.length - cap));
+      text = text.slice(start, start + cap);
+      cut = " — cut to the part around the cursor";
+    }
+    out.push(`[${name} MANUSCRIPT — ${what}${cut}]\n${text}`);
+  }
+  return out.join("\n\n");
 }
 
 async function sendChat() {
@@ -1018,6 +1230,13 @@ async function sendChat() {
   ];
   if (memoryEl.value.trim()) systemParts.push(`[STORY MEMORY]\n${memoryEl.value.trim()}`);
   if (sceneStageEl.value.trim()) systemParts.push(`[SCENE STAGE]\n${sceneStageEl.value.trim()}`);
+  const seen = chatManuscriptContext();
+  if (seen) {
+    systemParts.push(
+      "The author's manuscript text follows. You can read, quote, compare and discuss it; answer questions about it directly."
+    );
+    systemParts.push(seen);
+  }
 
   try {
     const reply = await window.scrittoia.chat(providerEl.value, {
@@ -1046,6 +1265,8 @@ function persistState() {
     chapterEN: paneEN.currentChapterIndex(),
     memory: memoryEl.value,
     sceneStage: sceneStageEl.value,
+    translationBrief: translationBriefEl.value,
+    chatSees: chatSeesEl.value,
     provider: providerEl.value,
     chatHistory,
     personalDictionary: personalDictionaryList,
@@ -1056,6 +1277,8 @@ function persistState() {
 }
 
 sceneStageEl.addEventListener("input", persistState);
+translationBriefEl.addEventListener("input", persistState);
+chatSeesEl.addEventListener("change", persistState);
 
 // ---------- Commit & Push ----------
 function commitTimestamp() {
@@ -1224,6 +1447,8 @@ async function init() {
   const state = await window.scrittoia.loadState();
   if (state.memory) memoryEl.value = state.memory;
   if (state.sceneStage) sceneStageEl.value = state.sceneStage;
+  translationBriefEl.value = typeof state.translationBrief === "string" ? state.translationBrief : DEFAULT_TRANSLATION_BRIEF;
+  if (state.chatSees) chatSeesEl.value = state.chatSees;
   if (state.provider) providerEl.value = state.provider;
   if (state.chatHistory) { chatHistory = state.chatHistory; renderChat(); }
   if (state.personalDictionary) personalDictionaryList = state.personalDictionary;
