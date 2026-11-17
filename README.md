@@ -195,3 +195,74 @@ src/
     spellcheck.js    — dictionary loading, misspelling/emphasis detection
     dictionary/       — bundled English + Italian word lists
 ```
+
+## Cover tool: make a book cover (step by step)
+
+Toolbar → **Cover…**. Two parts: **1 · Artwork** (made by your own computer, offline) and **2 · Layout**
+(title, subtitle and author in real fonts, exported at KDP size). Ollama is *not* involved: Ollama writes
+text, ComfyUI makes pictures.
+
+### A. One-time setup (about 30 minutes, mostly downloads)
+1. **Install ComfyUI.** Download "ComfyUI Desktop" for Windows from comfy.org and install it (or use the
+   portable build from the ComfyUI GitHub page). Start it once and let it finish its first-run setup.
+2. **Download an image model ("checkpoint").** Good choices for dark gothic horror, painterly style
+   (all SDXL, about 6–7 GB, fine on 8 GB VRAM). Find them by name on civitai.com:
+   - **Socapunk Dark**: gothic / horror / dystopian scenes (best genre match)
+   - **MoonArt Cauldron Mix**: dark art, painterly, cinematic
+   - **DreamShaper XL**: safe all-rounder
+   - **SDXL base 1.0** (`sd_xl_base_1.0.safetensors`, huggingface.co/stabilityai): plain fallback
+
+   Try two of them with the same prompt and keep the one you like. **Read the licence on each model
+   page before selling the book.**
+3. **Put the file in ComfyUI's checkpoints folder:** `ComfyUI/models/checkpoints/`
+   (ComfyUI Desktop: Settings → shows the models folder; or open the folder from its menu).
+   Restart ComfyUI so it sees the file.
+
+### B. Make artwork
+1. Start **ComfyUI** and leave it running. Start ScrittoIA, click **Cover…**.
+2. Press **Connect**. You should see "Connected — your GPU name — N checkpoint(s) found".
+   If it says it can't reach ComfyUI, check the port shown in ComfyUI's window and type the address
+   in the box (default `http://127.0.0.1:8188`).
+3. Choose your **Checkpoint**. Leave Sampler `dpmpp_2m` / Scheduler `karras` if available
+   (otherwise `euler` / `normal`).
+4. Edit the **Prompt** (a pyre-at-night prompt is pre-filled). Do not ask for text in the picture;
+   lettering is added in step 2. Keep **Size 832×1216**, **Steps 28**, **CFG 5–6.5**.
+5. Set **Images** to 3–4 and press **Generate**. The first image is slow (the model loads); the next ones
+   are faster. Thumbnails appear below. **Click a thumbnail** to put it on the cover.
+
+### C. Layout (title, author, export)
+1. Choose **Cover size** (Kindle 1600×2560, KDP 6×9 front, or 5.5×8.5 front).
+2. Edit the Title / Subtitle / Author blocks: text, font, colour, size, position. Fonts must be installed
+   on your computer. Use **Top shade / Bottom shade** to keep lettering readable.
+3. Move the picture by dragging the cover, zoom with the mouse wheel, fine-tune with the sliders.
+4. **Export PNG** (or JPEG). Settings are remembered next time.
+
+### D. Use your own picture
+- **Upload my picture…** (or drop an image file on the cover). Brightness, contrast, saturation, sepia,
+  soften, flip and **Reset picture** are in the Layout section. No ComfyUI needed for these.
+- **Edit it with AI (image-to-image):** upload, tick *Edit my picture with AI*, describe the result in the
+  prompt, press Generate. **Change strength**: about 0.3 light restyle, 0.55 default, 0.8+ mostly new.
+  Click a result and generate again to refine. Needs ComfyUI + checkpoint.
+- **Repaint only part of it (masked edit):** press **Paint mask**, paint over the area to change (red),
+  describe the new content in the prompt, press **Edit masked area**. Everything outside the red stays
+  identical; the result replaces the picture and the mask clears. Eraser / Clear / Invert help.
+  Strength 0.9 = full repaint of that area. An "inpainting" checkpoint gives cleaner edges, any works.
+  Uses the built-in workflow.
+
+### E. Other models (advanced)
+For FLUX GGUF, Qwen-Image etc.: build the workflow in ComfyUI, **Export (API)** it, then in the Cover
+dialog set Workflow to *Custom* and choose the .json. Prompt, seed and size are filled in automatically;
+write `{{prompt}}` / `{{negative}}` in a text field to choose where. Image-to-image needs a `LoadImage` node.
+
+### Troubleshooting
+- *Can't reach ComfyUI*: start it first; check the port/address.
+- *No checkpoints listed*: file not in `models/checkpoints`, or ComfyUI not restarted. Press Connect again.
+- *Out of memory*: close other GPU programs (stop Ollama's model: `ollama stop <name>`), use a smaller size
+  such as 768×1152, or a smaller model.
+- *Text or watermark-like marks in the picture*: add them to the Negative prompt; the app already adds
+  "text, letters, watermark".
+- *Seams in masked edit*: lower Strength a little, or paint a slightly larger area.
+
+### Publishing notes
+Check the licence of the model you used. Amazon KDP asks you to disclose AI-generated content when you
+publish. This tool exports the front cover only (no spine / back wrap yet).

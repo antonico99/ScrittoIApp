@@ -5,6 +5,7 @@ const fssync = require("fs");
 const ai = require("./backends");
 const git = require("./gitCommit");
 const docxc = require("./docxConvert");
+const comfy = require("./comfy");
 
 const configDir = path.join(app.getPath("userData"), "scrittoia-config");
 const keysFile = path.join(configDir, "keys.enc");
@@ -99,6 +100,78 @@ ipcMain.handle("dialog:exportDocx", async (_e, markdown, suggestedName) => {
   } catch (e) {
     return { error: String(e.message || e) };
   }
+});
+
+// ---------- cover generation (ComfyUI) ----------
+const coverFile = path.join(configDir, "cover.json");
+
+ipcMain.handle("cover:load", async () => {
+  try { return JSON.parse(await fs.readFile(coverFile, "utf8")); } catch { return null; }
+});
+ipcMain.handle("cover:save", async (_e, data) => {
+  try { await fs.writeFile(coverFile, JSON.stringify(data), "utf8"); return true; } catch { return false; }
+});
+
+ipcMain.handle("comfy:info", async (_e, url) => {
+  try { return { ok: true, ...(await comfy.getInfo(url)) }; }
+  catch (e) { return { ok: false, error: String(e.message || e) }; }
+});
+
+ipcMain.handle("comfy:pickWorkflow", async () => {
+  const res = await dialog.showOpenDialog({
+    properties: ["openFile"],
+    filters: [{ name: "ComfyUI API workflow", extensions: ["json"] }],
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+  try {
+    const text = await fs.readFile(res.filePaths[0], "utf8");
+    comfy.validateApiWorkflow(JSON.parse(text));
+    return { ok: true, name: path.basename(res.filePaths[0]), text };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+
+ipcMain.handle("comfy:generate", async (_e, { url, mode, params, workflowText }) => {
+  try {
+    let wf, warnings = [];
+    if (params.initImageDataUrl) {
+      params.initImage = await comfy.uploadImage(url, params.initImageDataUrl, "scrittoia_input");
+      delete params.initImageDataUrl;
+    }
+    if (params.maskDataUrl) {
+      if (mode === "custom") throw new Error("Masked edit uses the built-in workflow. Switch Workflow to Built-in.");
+      params.maskImage = await comfy.uploadImage(url, params.maskDataUrl, "scrittoia_mask");
+      delete params.maskDataUrl;
+    }
+    if (mode === "custom") {
+      const parsed = JSON.parse(workflowText || "{}");
+      comfy.validateApiWorkflow(parsed);
+      ({ workflow: wf, warnings } = comfy.injectIntoWorkflow(parsed, params));
+    } else {
+      if (!params.checkpoint) throw new Error("Pick a checkpoint first (Connect to ComfyUI to load the list).");
+      wf = comfy.buildBuiltinWorkflow(params);
+    }
+    const images = await comfy.runWorkflow(url, wf);
+    return { ok: true, images, warnings };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+
+ipcMain.handle("comfy:interrupt", async (_e, url) => comfy.interrupt(url));
+
+ipcMain.handle("image:save", async (_e, dataUrl, suggestedName) => {
+  const m = /^data:image\/(png|jpeg);base64,(.+)$/.exec(dataUrl || "");
+  if (!m) return { ok: false, error: "Not an image." };
+  const ext = m[1] === "jpeg" ? "jpg" : "png";
+  const res = await dialog.showSaveDialog({
+    defaultPath: `${suggestedName || "cover"}.${ext}`,
+    filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+  });
+  if (res.canceled || !res.filePath) return null;
+  await fs.writeFile(res.filePath, Buffer.from(m[2], "base64"));
+  return { ok: true, filePath: res.filePath };
 });
 
 ipcMain.handle("file:save", async (_e, filePath, content) => {
