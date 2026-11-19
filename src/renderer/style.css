@@ -317,3 +317,7 @@ textarea::-webkit-resizer {
 .cv-small { font-size: 0.75em; opacity: 0.65; }
 .cv-check { display: flex; align-items: center; gap: 4px; font-size: 0.85em; }
 .cv-check input { width: auto; }
+.cv-thumb { position: relative; display: inline-block; }
+.cv-thumb-x { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0; line-height: 16px; font-size: 14px;
+  border-radius: 50%; border: none; background: rgba(0,0,0,.7); color: #fff; cursor: pointer; opacity: 0; }
+.cv-thumb:hover .cv-thumb-x { opacity: 1; }

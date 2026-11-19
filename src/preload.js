@@ -3,8 +3,13 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("scrittoia", {
   importDocx: () => ipcRenderer.invoke("dialog:importDocx"),
   exportDocx: (md, name) => ipcRenderer.invoke("dialog:exportDocx", md, name),
+  savePdf: (req) => ipcRenderer.invoke("pdf:save", req),
   coverLoad: () => ipcRenderer.invoke("cover:load"),
   coverSave: (data) => ipcRenderer.invoke("cover:save", data),
+  coverGalleryLoad: () => ipcRenderer.invoke("cover:galleryLoad"),
+  coverGalleryAdd: (d) => ipcRenderer.invoke("cover:galleryAdd", d),
+  coverGalleryRemove: (id) => ipcRenderer.invoke("cover:galleryRemove", id),
+  coverGalleryClear: () => ipcRenderer.invoke("cover:galleryClear"),
   comfyInfo: (url) => ipcRenderer.invoke("comfy:info", url),
   comfyPickWorkflow: () => ipcRenderer.invoke("comfy:pickWorkflow"),
   comfyGenerate: (req) => ipcRenderer.invoke("comfy:generate", req),

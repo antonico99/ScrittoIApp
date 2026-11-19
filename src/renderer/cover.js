@@ -9,6 +9,8 @@
     { label: "KDP 6×9 in front, 1800×2700", w: 1800, h: 2700 },
     { label: "KDP 5.5×8.5 in front, 1650×2550", w: 1650, h: 2550 },
   ];
+  const PAPER = { white: 0.002252, cream: 0.0025, premium: 0.002347 };
+  const TRIMS = ["5 x 8", "5.25 x 8", "5.5 x 8.5", "6 x 9", "6.14 x 9.21", "7 x 10", "8.5 x 11"];
   const GEN_SIZES = ["832x1216", "768x1152", "1024x1536", "1024x1024", "640x960"];
   const NEG_BASE = "text, letters, words, watermark, signature, logo, blurry, low quality, deformed";
 
@@ -18,6 +20,11 @@
     prompt: "dark gothic horror book cover art, a woman in silhouette standing before a great pyre at night, warm orange and amber firelight, stylized flames, cold alpine mountains behind, her shadow split in two, dramatic lighting, painterly, highly detailed, vertical composition, empty space at top and bottom for title",
     negative: "", genSize: "832x1216", steps: 28, cfg: 6.5, count: 2,
     layoutSize: 0, zoom: 1, ox: 0, oy: 0, bright: 100, contrast: 100, sat: 100, blur: 0, sepia: 0, flip: false, i2i: false, denoise: 0.55, maskDenoise: 0.9, showMask: true, topShade: 0.55, botShade: 0.65,
+    wrap: {
+      on: false, trim: "6 x 9", pages: 300, paper: "white", backStyle: "solid", backColor: "#0b0b0b", spineColor: "#0b0b0b",
+      tagline: "", blurb: "", footer: "", backFont: "Georgia", textColor: "#e8dcc6", tagSize: 4.2, blurbSize: 3.2, blurbY: 24,
+      guides: true,
+    },
     blocks: [
       { text: "AFTER HER", font: "Georgia", size: 13, y: 13, color: "#f4e6cf", spacing: 6, upper: true, shadow: true, bold: true },
       { text: "", font: "Georgia", size: 4.2, y: 25, color: "#e8c9a0", spacing: 3, upper: false, shadow: true, bold: false },
@@ -44,8 +51,32 @@
     return out;
   }
 
-  function drawArt(ctx, W, H) {
+  // Canvas geometry. Front-only: the canvas is the front cover. Wrap: KDP full cover at 300 DPI.
+  function geom() {
+    const w = S.wrap;
+    if (!w || !w.on) {
+      const sz = SIZES[S.layoutSize] || SIZES[0];
+      const full = { x: 0, y: 0, w: sz.w, h: sz.h };
+      return { wrap: false, W: sz.w, H: sz.h, art: full, front: full };
+    }
+    const DPI = 300, bleed = 0.125 * DPI;
+    const [tw, th] = String(w.trim).split("x").map((v) => parseFloat(v));
+    const spineIn = (w.pages || 0) * (PAPER[w.paper] || PAPER.white);
+    const trimW = tw * DPI, trimH = th * DPI, spine = spineIn * DPI;
+    const inW = 0.25 + 2 * tw + spineIn, inH = 0.25 + th;   // exact inches as KDP defines them
+    const W = Math.round(inW * DPI), H = Math.round(inH * DPI), fx = bleed + trimW + spine;
+    return {
+      wrap: true, W, H, inW, inH, DPI, bleed, trimW, trimH, spine, spineIn, tw, th,
+      back: { x: bleed, y: bleed, w: trimW, h: trimH },
+      spineR: { x: bleed + trimW, y: 0, w: spine, h: H },
+      front: { x: fx, y: bleed, w: trimW, h: trimH },
+      art: { x: fx, y: 0, w: W - fx, h: H },
+    };
+  }
+
+  function drawArt(ctx, W, H, R) {
     if (!artImg) return;
+    if (R) { ctx.save(); ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip(); ctx.translate(R.x, R.y); W = R.w; H = R.h; }
     const base = Math.max(W / artImg.width, H / artImg.height) * S.zoom;
     const dw = artImg.width * base, dh = artImg.height * base;
     const dx = (W - dw) / 2 + (S.ox / 100) * W, dy = (H - dh) / 2 + (S.oy / 100) * H;
@@ -54,12 +85,13 @@
     if (S.flip) { ctx.translate(W, 0); ctx.scale(-1, 1); }
     ctx.drawImage(artImg, S.flip ? W - dx - dw : dx, dy, dw, dh);
     ctx.restore();
+    if (R) ctx.restore();
   }
 
   // Mask (cover coordinates, 1/4 resolution): white = area the AI may repaint
   let maskCv = null, maskMode = false;
   function ensureMask() {
-    const sz = SIZES[S.layoutSize] || SIZES[0], w = Math.round(sz.w / 4), h = Math.round(sz.h / 4);
+    const ga = geom().art, w = Math.round(ga.w / 4), h = Math.round(ga.h / 4);
     if (!maskCv) { maskCv = document.createElement("canvas"); maskCv.width = w; maskCv.height = h; }
     else if (maskCv.width !== w || maskCv.height !== h) {
       const n = document.createElement("canvas"); n.width = w; n.height = h; n.getContext("2d").drawImage(maskCv, 0, 0, w, h); maskCv = n;
@@ -72,62 +104,140 @@
     for (let i = 3; i < d.length; i += 4) if (d[i] > 20) return true;
     return false;
   }
-  function drawMaskOverlay(ctx, W, H) {
+  function drawMaskOverlay(ctx, R) {
     if (!maskCv) return;
     const t = document.createElement("canvas"); t.width = maskCv.width; t.height = maskCv.height;
     const c = t.getContext("2d"); c.drawImage(maskCv, 0, 0);
     c.globalCompositeOperation = "source-in"; c.fillStyle = "rgba(255,40,40,0.5)"; c.fillRect(0, 0, t.width, t.height);
-    ctx.drawImage(t, 0, 0, W, H);
+    ctx.drawImage(t, R.x, R.y, R.w, R.h);
   }
   // Pictures for the AI, in the cover's own framing: art (with the adjustments) + black/white mask
   function bakeForAI(longSide) {
-    const sz = SIZES[S.layoutSize] || SIZES[0], aspect = sz.w / sz.h;
+    const ga = geom().art, aspect = ga.w / ga.h;
     const area = longSide * longSide * 0.62;
     const w = Math.max(64, Math.round(Math.sqrt(area * aspect) / 8) * 8), h = Math.max(64, Math.round(Math.sqrt(area / aspect) / 8) * 8);
     const a = document.createElement("canvas"); a.width = w; a.height = h;
-    const ac = a.getContext("2d"); ac.fillStyle = "#000"; ac.fillRect(0, 0, w, h); drawArt(ac, w, h);
+    const ac = a.getContext("2d"); ac.fillStyle = "#000"; ac.fillRect(0, 0, w, h); drawArt(ac, w, h, { x: 0, y: 0, w, h });
     const m = document.createElement("canvas"); m.width = w; m.height = h;
     const mc = m.getContext("2d"); mc.fillStyle = "#000"; mc.fillRect(0, 0, w, h);
     mc.filter = `blur(${Math.max(1, Math.round(w / 150))}px)`; mc.drawImage(maskCv, 0, 0, w, h);
     return { w, h, art: a.toDataURL("image/png"), mask: m.toDataURL("image/png") };
   }
 
+  function paintBackSpine(ctx, g) {
+    const w = S.wrap;
+    ctx.fillStyle = w.backColor; ctx.fillRect(0, 0, g.art.x, g.H);
+    if (w.backStyle === "art" && artImg) {
+      const R = { x: 0, y: 0, w: g.bleed + g.trimW, h: g.H };
+      ctx.save(); ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip();
+      const base = Math.max(R.w / artImg.width, R.h / artImg.height) * 1.25;
+      const dw = artImg.width * base, dh = artImg.height * base;
+      ctx.filter = `blur(${Math.round(g.W * 0.01)}px) brightness(40%) saturate(80%)`;
+      ctx.drawImage(artImg, (R.w - dw) / 2, (R.h - dh) / 2, dw, dh);
+      ctx.restore();
+    }
+    ctx.fillStyle = w.spineColor; ctx.fillRect(g.spineR.x, 0, g.spineR.w, g.H);
+  }
+
+  function drawBackText(ctx, g) {
+    const w = S.wrap, b = g.back, safe = Math.round(0.25 * g.DPI);
+    ctx.save(); ctx.textBaseline = "middle"; ctx.fillStyle = w.textColor; ctx.shadowColor = "transparent";
+    try { ctx.letterSpacing = "0px"; } catch {}
+    if (w.tagline && w.tagline.trim()) {
+      const px = Math.round((w.tagSize / 100) * b.w);
+      ctx.font = `italic ${px}px "${w.backFont}", serif`; ctx.textAlign = "center";
+      const lines = wrapLines(ctx, w.tagline, b.w - 2 * safe - 60), lh = px * 1.25;
+      let y = b.y + safe + px; for (const ln of lines) { ctx.fillText(ln, b.x + b.w / 2, y); y += lh; }
+    }
+    if (w.blurb && w.blurb.trim()) {
+      const px = Math.round((w.blurbSize / 100) * b.w);
+      ctx.font = `${px}px "${w.backFont}", serif`; ctx.textAlign = "left";
+      const maxW = b.w - 2 * (safe + 40), lh = px * 1.5;
+      const lines = wrapLines(ctx, w.blurb, maxW);
+      let y = b.y + (w.blurbY / 100) * b.h;
+      for (const ln of lines) { ctx.fillText(ln, b.x + safe + 40, y); y += ln === "" ? lh * 0.6 : lh; }
+    }
+    if (w.footer && w.footer.trim()) {
+      const px = Math.round(0.02 * b.w);
+      ctx.font = `${px}px "${w.backFont}", serif`; ctx.textAlign = "left";
+      const maxW = b.w - 600 - 3 * safe, lh = px * 1.4;
+      const lines = wrapLines(ctx, w.footer, maxW);
+      let y = b.y + b.h - safe - (lines.length - 0.5) * lh;
+      for (const ln of lines) { ctx.fillText(ln, b.x + safe + 40, y); y += lh; }
+    }
+    ctx.restore();
+  }
+
+  function drawSpineText(ctx, g) {
+    if ((S.wrap.pages || 0) < 79) return;
+    const t = S.blocks[0], a = S.blocks[2];
+    const px = Math.max(10, Math.round(Math.min(g.spineR.w * 0.5, g.trimH * 0.06)));
+    ctx.save();
+    ctx.translate(g.spineR.x + g.spineR.w / 2, g.H / 2); ctx.rotate(Math.PI / 2);
+    ctx.textBaseline = "middle"; ctx.shadowColor = "transparent";
+    try { ctx.letterSpacing = `${Math.round(px * 0.08)}px`; } catch {}
+    const top = -g.H / 2 + g.bleed + g.trimH * 0.05, bottom = g.H / 2 - g.bleed - g.trimH * 0.05;
+    if (t.text && t.text.trim()) { ctx.font = `bold ${px}px "${t.font}", serif`; ctx.fillStyle = t.color; ctx.textAlign = "left"; ctx.fillText(t.text.toUpperCase(), top, 0); }
+    if (a.text && a.text.trim()) { ctx.font = `${Math.round(px * 0.8)}px "${a.font}", serif`; ctx.fillStyle = a.color; ctx.textAlign = "right"; ctx.fillText(a.text.toUpperCase(), bottom, 0); }
+    ctx.restore();
+  }
+
+  function drawGuides(ctx, g) {
+    const u = Math.max(2, Math.round(g.W / 1400)), safe = Math.round(0.25 * g.DPI);
+    ctx.save(); ctx.lineWidth = u;
+    ctx.strokeStyle = "rgba(0,220,255,.9)"; ctx.setLineDash([]);
+    ctx.strokeRect(g.bleed, g.bleed, g.W - 2 * g.bleed, g.H - 2 * g.bleed);               // trim
+    ctx.strokeStyle = "rgba(255,0,200,.9)";
+    ctx.beginPath(); ctx.moveTo(g.spineR.x, 0); ctx.lineTo(g.spineR.x, g.H); ctx.moveTo(g.spineR.x + g.spineR.w, 0); ctx.lineTo(g.spineR.x + g.spineR.w, g.H); ctx.stroke();
+    ctx.strokeStyle = "rgba(80,255,120,.9)"; ctx.setLineDash([u * 5, u * 4]);
+    for (const r of [g.back, g.front]) ctx.strokeRect(r.x + safe, r.y + safe, r.w - 2 * safe, r.h - 2 * safe);   // safe zone
+    ctx.strokeStyle = "rgba(255,255,255,.95)";
+    const bw = 2 * g.DPI, bh = Math.round(1.2 * g.DPI);
+    ctx.strokeRect(g.back.x + g.back.w - safe - bw, g.back.y + g.back.h - safe - bh, bw, bh);   // barcode area
+    ctx.setLineDash([]); ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.font = `${Math.round(g.W / 130)}px sans-serif`; ctx.textAlign = "center";
+    ctx.fillText("barcode area", g.back.x + g.back.w - safe - bw / 2, g.back.y + g.back.h - safe - bh / 2);
+    ctx.restore();
+  }
+
   // Draw the full cover at target resolution onto `canvas`.
   function render(canvas, forExport) {
-    const sz = SIZES[S.layoutSize] || SIZES[0];
-    canvas.width = sz.w; canvas.height = sz.h;
+    const g = geom(), F = g.front;
+    canvas.width = g.W; canvas.height = g.H;
     const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#101010"; ctx.fillRect(0, 0, sz.w, sz.h);
-    drawArt(ctx, sz.w, sz.h);
+    ctx.fillStyle = "#101010"; ctx.fillRect(0, 0, g.W, g.H);
+    if (g.wrap) paintBackSpine(ctx, g);
+    drawArt(ctx, g.art.w, g.art.h, g.art);
     const shade = (y0, y1, a, fromTop) => {
       if (a <= 0) return;
-      const g = ctx.createLinearGradient(0, y0, 0, y1);
-      g.addColorStop(0, `rgba(0,0,0,${fromTop ? a : 0})`);
-      g.addColorStop(1, `rgba(0,0,0,${fromTop ? 0 : a})`);
-      ctx.fillStyle = g; ctx.fillRect(0, Math.min(y0, y1), sz.w, Math.abs(y1 - y0));
+      const gr = ctx.createLinearGradient(0, y0, 0, y1);
+      gr.addColorStop(0, `rgba(0,0,0,${fromTop ? a : 0})`);
+      gr.addColorStop(1, `rgba(0,0,0,${fromTop ? 0 : a})`);
+      ctx.fillStyle = gr; ctx.fillRect(g.art.x, Math.min(y0, y1), g.art.w, Math.abs(y1 - y0));
     };
-    shade(0, sz.h * 0.4, S.topShade, true);
-    shade(sz.h * 0.72, sz.h, S.botShade, false);
+    shade(g.art.y, F.y + F.h * 0.4, S.topShade, true);
+    shade(F.y + F.h * 0.72, g.art.y + g.art.h, S.botShade, false);
 
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const b of S.blocks) {
       if (!b.text || !b.text.trim()) continue;
-      const px = Math.round((b.size / 100) * sz.w);
+      const px = Math.round((b.size / 100) * F.w);
       ctx.font = `${b.bold ? "bold " : ""}${px}px "${b.font}", serif`;
       try { ctx.letterSpacing = `${(b.spacing / 100) * px}px`; } catch {}
       const txt = b.upper ? b.text.toUpperCase() : b.text;
-      const lines = wrapLines(ctx, txt, sz.w * 0.86);
+      const lines = wrapLines(ctx, txt, F.w * 0.86);
       const lh = px * 1.15;
-      let y = (b.y / 100) * sz.h - ((lines.length - 1) * lh) / 2;
+      let y = F.y + (b.y / 100) * F.h - ((lines.length - 1) * lh) / 2;
       if (b.shadow) { ctx.shadowColor = "rgba(0,0,0,0.75)"; ctx.shadowBlur = px * 0.18; ctx.shadowOffsetY = px * 0.04; }
       else { ctx.shadowColor = "transparent"; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; }
       ctx.fillStyle = b.color;
       // letterSpacing adds trailing space; nudge to keep optical centering
       const nudge = (() => { try { return (parseFloat(ctx.letterSpacing) || 0) / 2; } catch { return 0; } })();
-      for (const ln of lines) { ctx.fillText(ln, sz.w / 2 + nudge, y); y += lh; }
+      for (const ln of lines) { ctx.fillText(ln, F.x + F.w / 2 + nudge, y); y += lh; }
     }
-    ctx.shadowColor = "transparent"; ctx.shadowBlur = 0;
-    if (!forExport && maskCv && (maskMode || S.showMask)) drawMaskOverlay(ctx, sz.w, sz.h);
+    ctx.shadowColor = "transparent"; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    if (g.wrap) { drawBackText(ctx, g); drawSpineText(ctx, g); }
+    if (!forExport && g.wrap && S.wrap.guides) drawGuides(ctx, g);
+    if (!forExport && maskCv && (maskMode || S.showMask)) drawMaskOverlay(ctx, g.art);
   }
 
   function setStatus(root, msg, err) { const el = $("#cvStatus", root); el.textContent = msg || ""; el.className = "cv-status" + (err ? " err" : ""); }
@@ -141,18 +251,32 @@
     });
   }
 
-  function addGallery(root, dataUrl) {
+  function addGallery(root, dataUrl, knownId) {
     gallery.push(dataUrl);
     const g = $("#cvGallery", root);
+    const wrap = document.createElement("span");
+    wrap.className = "cv-thumb";
     const im = document.createElement("img");
     im.src = dataUrl;
     im.title = "Use as cover art";
+    const idPromise = knownId ? Promise.resolve(knownId) : (api.coverGalleryAdd ? api.coverGalleryAdd(dataUrl) : Promise.resolve(null));
+    wrap._id = idPromise;
     im.addEventListener("click", () => {
       g.querySelectorAll("img").forEach((x) => x.classList.remove("sel"));
       im.classList.add("sel");
+      idPromise.then((id) => { S.artId = id; persist(); });
       loadArt(dataUrl, root);
     });
-    g.appendChild(im);
+    const x = document.createElement("button");
+    x.className = "cv-thumb-x"; x.textContent = "×"; x.title = "Delete this thumbnail";
+    x.addEventListener("click", (e) => {
+      e.stopPropagation();
+      gallery = gallery.filter((u) => u !== dataUrl);
+      idPromise.then((id) => { if (id && api.coverGalleryRemove) api.coverGalleryRemove(id); if (S.artId === id) { S.artId = null; persist(); } });
+      wrap.remove();
+    });
+    wrap.appendChild(im); wrap.appendChild(x);
+    g.appendChild(wrap);
     return im;
   }
 
@@ -180,6 +304,7 @@
     const saved = api.coverLoad ? await api.coverLoad() : null;
     S = Object.assign({}, DEFAULTS, saved || {});
     S.blocks = (saved && Array.isArray(saved.blocks) && saved.blocks.length ? saved.blocks : DEFAULTS.blocks).map((b) => Object.assign({}, b));
+    S.wrap = Object.assign({}, DEFAULTS.wrap, (saved && saved.wrap) || {});
     artImg = null; maskCv = null; maskMode = false; gallery = []; workflowText = ""; workflowName = "";
 
     const root = document.createElement("div");
@@ -218,6 +343,7 @@
           <div class="cv-row" style="margin-top:10px"><button id="cvGen">Generate</button><button id="cvCancel" disabled>Cancel</button><button id="cvLoadImg">Upload my picture…</button></div>
           <input type="file" id="cvFile" accept="image/*" style="display:none">
           <div id="cvStatus" class="cv-status"></div>
+          <div class="cv-row" style="margin-top:6px"><button id="cvClearGal" style="flex:none" title="Remove all thumbnails (the picture on the cover stays)">Clear thumbnails</button></div>
           <div id="cvGallery" class="cv-gallery"></div>
 
           <h4>Masked edit <span class="cv-small">(AI repaints only the area you paint)</span></h4>
@@ -233,8 +359,43 @@
           <div class="cv-small">Paint red over what should change, describe the new content in the prompt above, press <b>Edit masked area</b>. Everything outside the red stays pixel-identical. The result replaces the cover picture (zoom/shift/adjustments are baked in). Any checkpoint works; an "inpainting" checkpoint is best.</div>
 
           <h4>2 · Layout</h4>
-          <label class="modal-label">Cover size</label>
-          <select id="cvLayout">${SIZES.map((z, i) => `<option value="${i}" ${i === S.layoutSize ? "selected" : ""}>${z.label}</option>`).join("")}</select>
+          <label class="modal-label">Format</label>
+          <select id="cvWrapOn"><option value="0">Front cover only (ebook / front image)</option><option value="1">Full paperback wrap: back + spine + front (KDP)</option></select>
+          <div id="cvFrontOpts">
+            <label class="modal-label">Cover size</label>
+            <select id="cvLayout">${SIZES.map((z, i) => `<option value="${i}" ${i === S.layoutSize ? "selected" : ""}>${z.label}</option>`).join("")}</select>
+          </div>
+          <div id="cvWrapOpts" style="display:none">
+            <div class="cv-row">
+              <div><label class="modal-label">Trim size (in)</label><select id="cvTrim">${TRIMS.map((t) => `<option ${t === S.wrap.trim ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+              <div><label class="modal-label">Final page count</label><input id="cvPages" type="number" min="24" max="828" value="${S.wrap.pages}"></div>
+            </div>
+            <label class="modal-label">Paper / ink</label>
+            <select id="cvPaper"><option value="white" ${S.wrap.paper === "white" ? "selected" : ""}>Black ink, white paper (0.002252 in/page)</option><option value="cream" ${S.wrap.paper === "cream" ? "selected" : ""}>Black ink, cream paper (0.0025 in/page)</option><option value="premium" ${S.wrap.paper === "premium" ? "selected" : ""}>Premium colour interior (0.002347 in/page)</option></select>
+            <div id="cvWrapInfo" class="cv-status"></div>
+            <div class="cv-row">
+              <div><label class="modal-label">Back style</label><select id="cvBackStyle"><option value="solid" ${S.wrap.backStyle === "solid" ? "selected" : ""}>Solid colour</option><option value="art" ${S.wrap.backStyle === "art" ? "selected" : ""}>Blurred artwork</option></select></div>
+              <div style="flex:0 0 56px"><label class="modal-label">Back</label><input id="cvBackColor" type="color" value="${S.wrap.backColor}"></div>
+              <div style="flex:0 0 56px"><label class="modal-label">Spine</label><input id="cvSpineColor" type="color" value="${S.wrap.spineColor}"></div>
+            </div>
+            <div class="cv-row"><button id="cvMatch">Match back and spine colour to the art</button></div>
+            <label class="modal-label">Back cover tagline (top)</label>
+            <textarea id="cvTagline" rows="2">${esc(S.wrap.tagline)}</textarea>
+            <label class="modal-label">Back cover blurb</label>
+            <textarea id="cvBlurb" rows="6">${esc(S.wrap.blurb)}</textarea>
+            <label class="modal-label">Author line (bottom left, optional)</label>
+            <textarea id="cvFooter" rows="2">${esc(S.wrap.footer)}</textarea>
+            <div class="cv-row">
+              <div><label class="modal-label">Back font</label><input id="cvBackFont" list="cvFonts" value="${esc(S.wrap.backFont)}"></div>
+              <div style="flex:0 0 56px"><label class="modal-label">Text</label><input id="cvBackText" type="color" value="${S.wrap.textColor}"></div>
+            </div>
+            <div class="cv-row">
+              <label class="cv-small">Tagline size %<input id="cvTagSize" type="number" step="0.1" value="${S.wrap.tagSize}"></label>
+              <label class="cv-small">Blurb size %<input id="cvBlurbSize" type="number" step="0.1" value="${S.wrap.blurbSize}"></label>
+              <label class="cv-small">Blurb start %<input id="cvBlurbY" type="number" step="1" value="${S.wrap.blurbY}"></label>
+            </div>
+            <label class="cv-check"><input id="cvGuides" type="checkbox" ${S.wrap.guides ? "checked" : ""}>Show guides (trim, safe zone, spine, barcode). Not exported.</label>
+          </div>
           <div class="cv-row">
             <label class="cv-small">Zoom<input id="cvZoom" type="range" min="1" max="2.5" step="0.01" value="${S.zoom}"></label>
             <label class="cv-small">Shift X<input id="cvOx" type="range" min="-30" max="30" step="0.5" value="${S.ox}"></label>
@@ -263,7 +424,7 @@
           <div class="cv-canvas-wrap"><canvas id="cvCanvas"></canvas></div>
           <div class="modal-buttons" style="width:100%">
             <span class="cv-small" style="flex:1;align-self:center">KDP: disclose AI-generated artwork when publishing.</span>
-            <button id="cvPng">Export PNG</button><button id="cvJpg">Export JPEG</button><button id="cvClose">Close</button>
+            <button id="cvPdf" style="display:none">Export PDF (KDP)</button><button id="cvPng">Export PNG</button><button id="cvJpg">Export JPEG</button><button id="cvClose">Close</button>
           </div>
         </div>
       </div>
@@ -331,7 +492,8 @@
     const brushPx = () => parseFloat($("#cvBrush", root).value) * 1.0;
     function paintAt(e) {
       const m = ensureMask(), r = canvas.getBoundingClientRect(), c = m.getContext("2d");
-      const x = ((e.clientX - r.left) / r.width) * m.width, y = ((e.clientY - r.top) / r.height) * m.height;
+      const ga = geom().art;
+      const x = (((e.clientX - r.left) / r.width) * canvas.width - ga.x) / ga.w * m.width, y = (((e.clientY - r.top) / r.height) * canvas.height - ga.y) / ga.h * m.height;
       c.lineCap = c.lineJoin = "round"; c.lineWidth = brushPx() * 2 * (m.width / 400);
       c.globalCompositeOperation = erase ? "destination-out" : "source-over"; c.strokeStyle = c.fillStyle = "#fff";
       c.beginPath(); c.moveTo(lastPt ? lastPt.x : x, lastPt ? lastPt.y : y); c.lineTo(x + 0.01, y); c.stroke();
@@ -343,8 +505,9 @@
     canvas.addEventListener("pointermove", (e) => {
       if (painting) { paintAt(e); return; }
       if (!drag) return; const r = canvas.getBoundingClientRect();
-      S.ox = Math.max(-30, Math.min(30, drag.ox + ((e.clientX - drag.x) / r.width) * 100));
-      S.oy = Math.max(-30, Math.min(30, drag.oy + ((e.clientY - drag.y) / r.height) * 100));
+      const ga = geom().art, kx = canvas.width / ga.w, ky = canvas.height / ga.h;
+      S.ox = Math.max(-30, Math.min(30, drag.ox + ((e.clientX - drag.x) / r.width) * 100 * kx));
+      S.oy = Math.max(-30, Math.min(30, drag.oy + ((e.clientY - drag.y) / r.height) * 100 * ky));
       $("#cvOx", root).value = S.ox; $("#cvOy", root).value = S.oy; render(canvas);
     });
     canvas.addEventListener("pointerup", () => { painting = false; lastPt = null; if (drag) { drag = null; persist(); } });
@@ -359,6 +522,34 @@
     $("#cvGenSize", root).addEventListener("change", (e) => { S.genSize = e.target.value; persist(); });
     $("#cvLayout", root).addEventListener("change", (e) => { S.layoutSize = +e.target.value; redraw(); });
     $("#cvUrl", root).addEventListener("change", (e) => { S.url = e.target.value.trim(); persist(); });
+    const W_ = () => S.wrap;
+    function refreshWrapUi() {
+      const on = !!S.wrap.on, g = geom();
+      $("#cvWrapOn", root).value = on ? "1" : "0";
+      $("#cvFrontOpts", root).style.display = on ? "none" : ""; $("#cvWrapOpts", root).style.display = on ? "" : "none";
+      $("#cvPdf", root).style.display = on ? "" : "none";
+      if (on) {
+        const sp = g.spineIn.toFixed(3), sTxt = S.wrap.pages >= 79 ? "spine text on" : "under 79 pages: KDP allows no spine text";
+        $("#cvWrapInfo", root).textContent = `Spine ${sp} in · full cover ${g.inW.toFixed(3)} × ${g.inH.toFixed(3)} in = ${g.W} × ${g.H} px at 300 DPI · ${sTxt}. Check against KDP's cover template before uploading.`;
+      }
+    }
+    $("#cvWrapOn", root).addEventListener("change", (e) => { S.wrap.on = e.target.value === "1"; maskCv = null; refreshWrapUi(); redraw(); });
+    $("#cvTrim", root).addEventListener("change", (e) => { S.wrap.trim = e.target.value; maskCv = null; refreshWrapUi(); redraw(); });
+    $("#cvPages", root).addEventListener("input", (e) => { S.wrap.pages = Math.max(0, parseInt(e.target.value, 10) || 0); refreshWrapUi(); redraw(); });
+    $("#cvPaper", root).addEventListener("change", (e) => { S.wrap.paper = e.target.value; refreshWrapUi(); redraw(); });
+    $("#cvBackStyle", root).addEventListener("change", (e) => { S.wrap.backStyle = e.target.value; redraw(); });
+    const wb = (id, key, num) => $("#" + id, root).addEventListener("input", (e) => { W_()[key] = num ? parseFloat(e.target.value) || 0 : e.target.value; redraw(); });
+    wb("cvBackColor", "backColor"); wb("cvSpineColor", "spineColor"); wb("cvTagline", "tagline"); wb("cvBlurb", "blurb"); wb("cvFooter", "footer");
+    wb("cvBackFont", "backFont"); wb("cvBackText", "textColor"); wb("cvTagSize", "tagSize", 1); wb("cvBlurbSize", "blurbSize", 1); wb("cvBlurbY", "blurbY", 1);
+    $("#cvGuides", root).addEventListener("change", (e) => { S.wrap.guides = e.target.checked; redraw(); });
+    $("#cvMatch", root).addEventListener("click", () => {
+      if (!artImg) return;
+      const c = document.createElement("canvas"); c.width = c.height = 1; const x = c.getContext("2d");
+      x.drawImage(artImg, 0, 0, 1, 1); const d = x.getImageData(0, 0, 1, 1).data;
+      const hex = "#" + [0, 1, 2].map((i) => Math.round(d[i] * 0.35).toString(16).padStart(2, "0")).join("");
+      S.wrap.backColor = S.wrap.spineColor = hex; $("#cvBackColor", root).value = hex; $("#cvSpineColor", root).value = hex; redraw();
+    });
+    refreshWrapUi();
     const modeSel = $("#cvMode", root); modeSel.value = S.mode;
     const showMode = () => { $("#cvBuiltin", root).style.display = S.mode === "builtin" ? "" : "none"; $("#cvCustom", root).style.display = S.mode === "custom" ? "" : "none"; };
     showMode();
@@ -393,6 +584,7 @@
       workflowText = r.text; workflowName = r.name; $("#cvWfName", root).textContent = "Loaded: " + r.name; setStatus(root, "");
     });
 
+    $("#cvClearGal", root).addEventListener("click", () => { gallery = []; $("#cvGallery", root).innerHTML = ""; if (api.coverGalleryClear) api.coverGalleryClear(); S.artId = null; persist(); });
     $("#cvLoadImg", root).addEventListener("click", () => $("#cvFile", root).click());
     $("#cvFile", root).addEventListener("change", (e) => {
       const f = e.target.files[0]; if (!f) return;
@@ -434,12 +626,26 @@
       const r = await api.saveImage(url, title + "_cover");
       if (r && r.ok) setStatus(root, "Saved: " + r.filePath); else if (r && r.error) setStatus(root, r.error, true);
     };
+    $("#cvPdf", root).addEventListener("click", async () => {
+      const g = geom(); render(canvas, true);
+      const url = canvas.toDataURL("image/jpeg", 0.95); render(canvas);
+      const title = (S.blocks[0].text || "cover").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_") || "cover";
+      const r = await api.savePdf({ dataUrl: url, wPx: g.W, hPx: g.H, wPt: g.inW * 72, hPt: g.inH * 72, name: title + "_wrap" });
+      if (r && r.ok) setStatus(root, "Saved: " + r.filePath); else if (r && r.error) setStatus(root, r.error, true);
+    });
     $("#cvPng", root).addEventListener("click", () => exportAs("image/png"));
     $("#cvJpg", root).addEventListener("click", () => exportAs("image/jpeg"));
     $("#cvClose", root).addEventListener("click", () => { root.remove(); });
     root.addEventListener("mousedown", (e) => { if (e.target === root) root.remove(); });
 
     render(canvas);
+    // restore saved thumbnails and the picture that was on the cover
+    if (api.coverGalleryLoad) {
+      const saved = await api.coverGalleryLoad();
+      let sel = null;
+      for (const it of saved) { const im = addGallery(root, it.dataUrl, it.id); if (it.id === S.artId) sel = im; }
+      if (sel) { sel.parentNode.parentNode.querySelectorAll("img").forEach((x) => x.classList.remove("sel")); sel.classList.add("sel"); await loadArt(sel.src, root); }
+    }
   }
 
   window.ScrittoIACover = { open, _render: (c, s, img) => { S = s; artImg = img; render(c); } };

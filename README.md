@@ -266,3 +266,30 @@ write `{{prompt}}` / `{{negative}}` in a text field to choose where. Image-to-im
 ### Publishing notes
 Check the licence of the model you used. Amazon KDP asks you to disclose AI-generated content when you
 publish. This tool exports the front cover only (no spine / back wrap yet).
+
+### What the Cover tool remembers
+Closing the Cover window keeps your prompt, negative prompt, all settings and text blocks, the thumbnails
+(up to the 40 newest, stored in the app's config folder under `cover-gallery`) and which picture was on the
+cover. The × on a thumbnail and **Clear thumbnails** delete them from disk too. The mask and unexported
+layout tweaks that were baked into a picture are not separate items; export a PNG to keep a finished cover.
+
+## Paperback full wrap (back cover + spine + front) for KDP
+
+In the Cover window, **Format → Full paperback wrap**. Settings:
+1. **Trim size** (6 x 9 by default) and **final page count** (the real count after formatting) and **paper**
+   (white / cream / premium colour). The app computes the spine with KDP's formula
+   (pages × 0.002252 in white, 0.0025 cream, 0.002347 premium colour) and the full size
+   (width = 0.125 + trim + spine + trim + 0.125 in, height = trim + 0.25 in) at 300 DPI.
+   The exact numbers are shown under the paper selector; compare them with KDP's cover template.
+2. The picture you chose fills the **front** (including bleed). The title and author blocks you set for the
+   front are reused: the **spine** shows the title (top) and author (bottom), only if the book has 79+ pages.
+3. **Back cover**: tagline, blurb, optional author line. **Back style**: solid colour or blurred artwork.
+   **Match back and spine colour to the art** picks a dark tone from your picture. Blank space is left for
+   KDP's barcode (bottom right of the back).
+4. **Show guides** (preview only, never exported): cyan = trim, green dashed = safe zone, magenta = spine
+   edges, white = barcode area. Keep text inside the green lines.
+5. **Export PDF (KDP)** makes the print-ready cover PDF at the exact size; PNG/JPEG also work. Upload the
+   PDF in KDP as "Upload a cover you already have".
+
+Changing the page count changes the spine and the whole canvas, so set the final page count last, after the
+interior is final. Masked edit and image-to-image work on the front picture in this mode too.

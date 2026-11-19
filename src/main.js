@@ -6,6 +6,7 @@ const ai = require("./backends");
 const git = require("./gitCommit");
 const docxc = require("./docxConvert");
 const comfy = require("./comfy");
+const { buildImagePdf } = require("./pdfImage");
 
 const configDir = path.join(app.getPath("userData"), "scrittoia-config");
 const keysFile = path.join(configDir, "keys.enc");
@@ -105,11 +106,60 @@ ipcMain.handle("dialog:exportDocx", async (_e, markdown, suggestedName) => {
 // ---------- cover generation (ComfyUI) ----------
 const coverFile = path.join(configDir, "cover.json");
 
+ipcMain.handle("pdf:save", async (_e, { dataUrl, wPx, hPx, wPt, hPt, name }) => {
+  const m = /^data:image\/jpeg;base64,(.+)$/.exec(dataUrl || "");
+  if (!m) return { ok: false, error: "Not a JPEG image." };
+  const res = await dialog.showSaveDialog({
+    defaultPath: `${name || "cover"}.pdf`,
+    filters: [{ name: "PDF", extensions: ["pdf"] }],
+  });
+  if (res.canceled || !res.filePath) return null;
+  await fs.writeFile(res.filePath, buildImagePdf(Buffer.from(m[1], "base64"), wPx, hPx, wPt, hPt));
+  return { ok: true, filePath: res.filePath };
+});
+
 ipcMain.handle("cover:load", async () => {
   try { return JSON.parse(await fs.readFile(coverFile, "utf8")); } catch { return null; }
 });
 ipcMain.handle("cover:save", async (_e, data) => {
   try { await fs.writeFile(coverFile, JSON.stringify(data), "utf8"); return true; } catch { return false; }
+});
+
+// Thumbnail gallery kept on disk so it survives closing the Cover window.
+const galleryDir = path.join(configDir, "cover-gallery");
+const GALLERY_MAX = 40;
+const okId = (id) => /^[\w.-]+\.(png|jpg)$/.test(id || "");
+
+ipcMain.handle("cover:galleryLoad", async () => {
+  try {
+    const names = (await fs.readdir(galleryDir)).filter(okId).sort();
+    const out = [];
+    for (const n of names) {
+      const buf = await fs.readFile(path.join(galleryDir, n));
+      out.push({ id: n, dataUrl: `data:image/${n.endsWith(".jpg") ? "jpeg" : "png"};base64,${buf.toString("base64")}` });
+    }
+    return out;
+  } catch { return []; }
+});
+ipcMain.handle("cover:galleryAdd", async (_e, dataUrl) => {
+  const m = /^data:image\/(png|jpeg);base64,(.+)$/.exec(dataUrl || "");
+  if (!m) return null;
+  await fs.mkdir(galleryDir, { recursive: true });
+  const id = `${Date.now()}-${Math.floor(Math.random() * 1e6)}.${m[1] === "jpeg" ? "jpg" : "png"}`;
+  await fs.writeFile(path.join(galleryDir, id), Buffer.from(m[2], "base64"));
+  try {
+    const names = (await fs.readdir(galleryDir)).filter(okId).sort();
+    for (const n of names.slice(0, Math.max(0, names.length - GALLERY_MAX))) await fs.unlink(path.join(galleryDir, n));
+  } catch {}
+  return id;
+});
+ipcMain.handle("cover:galleryRemove", async (_e, id) => {
+  if (!okId(id)) return false;
+  try { await fs.unlink(path.join(galleryDir, id)); return true; } catch { return false; }
+});
+ipcMain.handle("cover:galleryClear", async () => {
+  try { for (const n of (await fs.readdir(galleryDir)).filter(okId)) await fs.unlink(path.join(galleryDir, n)); } catch {}
+  return true;
 });
 
 ipcMain.handle("comfy:info", async (_e, url) => {
