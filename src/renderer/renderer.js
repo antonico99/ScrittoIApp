@@ -952,6 +952,80 @@ saveKeyBtn.addEventListener("click", async () => {
   flashStatus(`${PROVIDER_LABELS[providerEl.value]} key saved`);
 });
 
+// ---------- book memory (local search over manuscripts, story memory and research notes) ----------
+const bookMemOnEl = document.getElementById("bookMemOn");
+const bookMemKEl = document.getElementById("bookMemK");
+const bookMemModelEl = document.getElementById("bookMemModel");
+const bookMemStatusEl = document.getElementById("bookMemStatus");
+const bookMemRebuildBtn = document.getElementById("bookMemRebuild");
+let researchNotes = "";
+let researchCfg = { wiki: ["en"], web: false, searxUrl: "" };
+let bookSig = "";
+
+function bookDocs() {
+  return [
+    { id: "it", label: "Italian manuscript", text: paneIT.fullText() },
+    { id: "en", label: "English manuscript", text: paneEN.fullText() },
+    { id: "lore", label: "Story memory", text: memoryEl.value },
+    { id: "notes", label: "Research notes", text: researchNotes },
+  ];
+}
+function quickSig(docs) {
+  let h = 7;
+  for (const d of docs) {
+    const t = d.text;
+    h = (h * 31 + t.length) | 0;
+    for (let i = 0; i < t.length; i++) h = (h * 33 + t.charCodeAt(i)) | 0;
+  }
+  return String(h);
+}
+async function syncBook(force) {
+  const docs = bookDocs();
+  const sig = quickSig(docs) + "|" + bookMemModelEl.value;
+  if (!force && sig === bookSig) return true;
+  bookMemStatusEl.textContent = "indexing… (the first time can take a minute)";
+  const r = await window.scrittoia.bookSync({ docs, model: bookMemModelEl.value.trim() });
+  if (!r.ok) { bookMemStatusEl.textContent = "error: " + r.error; return false; }
+  bookSig = sig;
+  bookMemStatusEl.textContent = `${r.chunks} passages · ${r.mode === "embeddings" ? "semantic search" : "keyword search"}` + (r.warning ? ` — ${r.warning}` : "");
+  return true;
+}
+/** Passages from the author's own book/notes relevant to queryText, formatted for a prompt ("" if off). */
+async function bookContext(queryText, excludeTexts) {
+  if (!bookMemOnEl.checked) return "";
+  try {
+    flashStatus("searching your book…");
+    if (!(await syncBook(false))) return "";
+    const r = await window.scrittoia.bookQuery({
+      query: queryText, k: Math.max(1, Math.min(8, parseInt(bookMemKEl.value, 10) || 4)), maxChars: 3600,
+      excludeTexts: [memoryEl.value, ...(excludeTexts || [])], model: bookMemModelEl.value.trim(),
+    });
+    if (!r.ok || !r.passages.length) return "";
+    return r.passages.map((p) => `(${p.label}${p.heading ? " — " + p.heading : ""})\n${p.text}`).join("\n\n");
+  } catch { return ""; }
+}
+bookMemOnEl.addEventListener("change", () => { persistState(); if (bookMemOnEl.checked) syncBook(true); else bookMemStatusEl.textContent = ""; });
+bookMemKEl.addEventListener("change", persistState);
+bookMemModelEl.addEventListener("change", () => { persistState(); bookSig = ""; if (bookMemOnEl.checked) syncBook(true); });
+bookMemRebuildBtn.addEventListener("click", () => syncBook(true));
+
+// small, stable surface for the Research dialog (research-ui.js)
+window.ScrittoIAHost = {
+  provider: () => providerEl.value,
+  model: () => currentModel(),
+  chat: (opts) => window.scrittoia.chat(providerEl.value, { ...opts, model: currentModel() }),
+  selection: () => { const e = activePane.editor; return e.value.slice(e.selectionStart, e.selectionEnd); },
+  appendMemory: (text) => {
+    memoryEl.value = memoryEl.value.trimEnd() + (memoryEl.value.trim() ? "\n\n" : "") + text;
+    memoryEl.dispatchEvent(new Event("input")); persistState();
+  },
+  getNotes: () => researchNotes,
+  setNotes: (v) => { if (v === researchNotes) return; researchNotes = v; bookSig = ""; persistState(); if (bookMemOnEl.checked) syncBook(false); },
+  getCfg: () => researchCfg,
+  setCfg: (c) => { researchCfg = { ...researchCfg, ...c }; persistState(); },
+  flash: (m) => flashStatus(m),
+};
+
 // ---------- generate / rewrite (operate on the active pane) ----------
 generateBtn.addEventListener("click", async () => {
   const pane = activePane;
@@ -959,8 +1033,11 @@ generateBtn.addEventListener("click", async () => {
   const context = pane.editor.value.slice(Math.max(0, cursor - 6000), cursor);
   flashStatus("generating…");
   try {
+    const retrieved = await bookContext(
+      context.slice(-700) + "\n" + instructionEl.value + "\n" + sceneStageEl.value.slice(0, 300), [context]);
     const raw = await window.scrittoia.generate(providerEl.value, {
       mode: "continue",
+      retrieved,
       context,
       memory: memoryEl.value,
       sceneStage: sceneStageEl.value,
@@ -992,8 +1069,10 @@ rewriteBtn.addEventListener("click", async () => {
   const context = `${before}\n[...passage to rewrite is here...]\n${after}`;
   flashStatus("rewriting…");
   try {
+    const retrieved = await bookContext(selectedText.slice(0, 900) + "\n" + instructionEl.value, [context, selectedText]);
     const result = await window.scrittoia.generate(providerEl.value, {
       mode: "rewrite",
+      retrieved,
       context,
       memory: memoryEl.value,
       sceneStage: sceneStageEl.value,
@@ -1239,6 +1318,8 @@ async function sendChat() {
   }
 
   try {
+    const found = await bookContext(text, [seen || ""]);
+    if (found) systemParts.push(`[RELEVANT PASSAGES FROM THE AUTHOR'S BOOK AND RESEARCH NOTES — use them to answer accurately]\n${found}`);
     const reply = await window.scrittoia.chat(providerEl.value, {
       systemPrompt: systemParts.join("\n\n"),
       messages: chatHistory,
@@ -1267,6 +1348,9 @@ function persistState() {
     sceneStage: sceneStageEl.value,
     translationBrief: translationBriefEl.value,
     chatSees: chatSeesEl.value,
+    researchNotes,
+    researchCfg,
+    bookMem: { on: bookMemOnEl.checked, k: parseInt(bookMemKEl.value, 10) || 4, model: bookMemModelEl.value },
     provider: providerEl.value,
     chatHistory,
     personalDictionary: personalDictionaryList,
@@ -1454,6 +1538,13 @@ async function init() {
   if (state.personalDictionary) personalDictionaryList = state.personalDictionary;
   if (state.modelOverrides) modelOverrides = state.modelOverrides;
   if (state.projectFolder) projectFolder = state.projectFolder;
+  if (typeof state.researchNotes === "string") researchNotes = state.researchNotes;
+  if (state.researchCfg) researchCfg = { ...researchCfg, ...state.researchCfg };
+  if (state.bookMem) {
+    bookMemOnEl.checked = !!state.bookMem.on;
+    if (state.bookMem.k) bookMemKEl.value = state.bookMem.k;
+    if (state.bookMem.model) bookMemModelEl.value = state.bookMem.model;
+  }
 
   await refreshKeyStatus();
   refreshModelList();
@@ -1473,5 +1564,6 @@ async function init() {
   bothPanes((p) => { p.updateWordCount(); p.updateHighlight(false); });
   updateSingleViewVisibility(activePane);
   renderOutline();
+  if (bookMemOnEl.checked) syncBook(false);
 }
 init();

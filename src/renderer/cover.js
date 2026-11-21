@@ -19,7 +19,9 @@
     mode: "builtin", checkpoint: "", sampler: "euler", scheduler: "normal",
     prompt: "dark gothic horror book cover art, a woman in silhouette standing before a great pyre at night, warm orange and amber firelight, stylized flames, cold alpine mountains behind, her shadow split in two, dramatic lighting, painterly, highly detailed, vertical composition, empty space at top and bottom for title",
     negative: "", genSize: "832x1216", steps: 28, cfg: 6.5, count: 2,
-    layoutSize: 0, zoom: 1, ox: 0, oy: 0, bright: 100, contrast: 100, sat: 100, blur: 0, sepia: 0, flip: false, i2i: false, denoise: 0.55, maskDenoise: 0.9, showMask: true, topShade: 0.55, botShade: 0.65,
+    layoutSize: 0, zoom: 1, ox: 0, oy: 0, bright: 100, contrast: 100, sat: 100, blur: 0, sepia: 0, flip: false, i2i: false, denoise: 0.55, maskDenoise: 0.9, maskCrop: true, maskTries: 4, showMask: true, topShade: 0.55, botShade: 0.65,
+    upscale: { model: "", factor: 3, refine: true, denoise: 0.25,
+      prompt: "highly detailed dark gothic oil painting, fine brush strokes, intricate texture, sharp focus, rich shadows" },
     wrap: {
       on: false, trim: "6 x 9", pages: 300, paper: "white", backStyle: "solid", backColor: "#0b0b0b", spineColor: "#0b0b0b",
       tagline: "", blurb: "", footer: "", backFont: "Georgia", textColor: "#e8dcc6", tagSize: 4.2, blurbSize: 3.2, blurbY: 24,
@@ -79,13 +81,22 @@
     if (R) { ctx.save(); ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip(); ctx.translate(R.x, R.y); W = R.w; H = R.h; }
     const base = Math.max(W / artImg.width, H / artImg.height) * S.zoom;
     const dw = artImg.width * base, dh = artImg.height * base;
-    const dx = (W - dw) / 2 + (S.ox / 100) * W, dy = (H - dh) / 2 + (S.oy / 100) * H;
+    const mxp = Math.max(0, (dw - W) / 2), myp = Math.max(0, (dh - H) / 2);   // the picture may never leave a gap at the edges
+    const dx = (W - dw) / 2 + Math.max(-mxp, Math.min(mxp, (S.ox / 100) * W)), dy = (H - dh) / 2 + Math.max(-myp, Math.min(myp, (S.oy / 100) * H));
     ctx.save();
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
     ctx.filter = `brightness(${S.bright}%) contrast(${S.contrast}%) saturate(${S.sat}%) sepia(${S.sepia}%) blur(${(S.blur / 100) * W}px)`;
     if (S.flip) { ctx.translate(W, 0); ctx.scale(-1, 1); }
     ctx.drawImage(artImg, S.flip ? W - dx - dw : dx, dy, dw, dh);
     ctx.restore();
     if (R) ctx.restore();
+  }
+
+  /** Largest shift (in % of the frame) that still keeps the picture covering the whole frame. */
+  function shiftLimits() {
+    if (!artImg) return { mx: 0, my: 0 };
+    const ga = geom().art, base = Math.max(ga.w / artImg.width, ga.h / artImg.height) * S.zoom;
+    return { mx: Math.max(0, ((artImg.width * base - ga.w) / 2 / ga.w) * 100), my: Math.max(0, ((artImg.height * base - ga.h) / 2 / ga.h) * 100) };
   }
 
   // Mask (cover coordinates, 1/4 resolution): white = area the AI may repaint
@@ -122,6 +133,51 @@
     const mc = m.getContext("2d"); mc.fillStyle = "#000"; mc.fillRect(0, 0, w, h);
     mc.filter = `blur(${Math.max(1, Math.round(w / 150))}px)`; mc.drawImage(maskCv, 0, 0, w, h);
     return { w, h, art: a.toDataURL("image/png"), mask: m.toDataURL("image/png") };
+  }
+
+  /** "Only masked area": the picture is baked at its own resolution; the masked region (plus context) is cut out and
+      scaled up to a size the model draws well, so small things like hands get full detail. */
+  function bakeCrop(pixelBudget) {
+    const ga = geom().art, aw = artImg.width, ah = artImg.height, aspect = ga.w / ga.h;
+    let w = Math.round(Math.min(aw, aspect * ah) / S.zoom), h = Math.round(w / aspect);
+    const cap = 4096; if (Math.max(w, h) > cap) { const f = cap / Math.max(w, h); w = Math.round(w * f); h = Math.round(h * f); }
+    const a = document.createElement("canvas"); a.width = w; a.height = h;
+    const ac = a.getContext("2d"); ac.fillStyle = "#000"; ac.fillRect(0, 0, w, h); drawArt(ac, w, h, { x: 0, y: 0, w, h });
+    const m = document.createElement("canvas"); m.width = w; m.height = h;   // white strokes on transparent = compositing mask
+    const mc = m.getContext("2d"); mc.filter = `blur(${Math.max(1, Math.round(w / 150))}px)`; mc.drawImage(maskCv, 0, 0, w, h);
+    // bounding box of the painted area (mask canvas coordinates -> baked coordinates)
+    const md = maskCv.getContext("2d").getImageData(0, 0, maskCv.width, maskCv.height).data;
+    let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+    for (let y = 0; y < maskCv.height; y++) for (let x = 0; x < maskCv.width; x++) if (md[(y * maskCv.width + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const sx = w / maskCv.width, sy = h / maskCv.height;
+    const bx0 = x0 * sx, by0 = y0 * sy, bw = (x1 - x0 + 1) * sx, bh = (y1 - y0 + 1) * sy;
+    const pad = Math.max(bw, bh) * 0.7 + 24;
+    let cw = Math.min(w, Math.max(192, bw + 2 * pad)), ch = Math.min(h, Math.max(192, bh + 2 * pad));
+    const cx = Math.round(Math.max(0, Math.min(w - cw, bx0 + bw / 2 - cw / 2))), cy = Math.round(Math.max(0, Math.min(h - ch, by0 + bh / 2 - ch / 2)));
+    cw = Math.round(cw); ch = Math.round(ch);
+    const k = Math.min(5, Math.sqrt(pixelBudget / (cw * ch)));
+    const rw = Math.max(64, Math.round((cw * k) / 8) * 8), rh = Math.max(64, Math.round((ch * k) / 8) * 8);
+    const ca = document.createElement("canvas"); ca.width = rw; ca.height = rh; ca.getContext("2d").drawImage(a, cx, cy, cw, ch, 0, 0, rw, rh);
+    const cm = document.createElement("canvas"); cm.width = rw; cm.height = rh;
+    const cmc = cm.getContext("2d"); cmc.fillStyle = "#000"; cmc.fillRect(0, 0, rw, rh); cmc.drawImage(m, cx, cy, cw, ch, 0, 0, rw, rh);
+    return { rw, rh, art: ca.toDataURL("image/png"), mask: cm.toDataURL("image/png"), base: a, alpha: m, rect: { x: cx, y: cy, w: cw, h: ch }, zoomFactor: k };
+  }
+  /** Pastes the AI's result back into the full-resolution picture, only inside the (feathered) mask. */
+  function pasteCrop(job, resultUrl) {
+    return new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => {
+        const out = document.createElement("canvas"); out.width = job.base.width; out.height = job.base.height;
+        out.getContext("2d").drawImage(job.base, 0, 0);
+        const r = job.rect, t = document.createElement("canvas"); t.width = r.w; t.height = r.h;
+        const tc = t.getContext("2d"); tc.drawImage(im, 0, 0, r.w, r.h);
+        tc.globalCompositeOperation = "destination-in"; tc.drawImage(job.alpha, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+        out.getContext("2d").drawImage(t, r.x, r.y);
+        res(out.toDataURL("image/png"));
+      };
+      im.onerror = () => rej(new Error("Could not read the AI result."));
+      im.src = resultUrl;
+    });
   }
 
   function paintBackSpine(ctx, g) {
@@ -245,7 +301,7 @@
   function loadArt(src, root) {
     return new Promise((res) => {
       const im = new Image();
-      im.onload = () => { artImg = im; currentArtSrc = src; render($("#cvCanvas", root)); res(true); };
+      im.onload = () => { artImg = im; currentArtSrc = src; render($("#cvCanvas", root)); if (root._fit) root._fit(); render($("#cvCanvas", root)); if (root._upHint) root._upHint(); res(true); };
       im.onerror = () => { setStatus(root, "Could not load that image.", true); res(false); };
       im.src = src;
     });
@@ -305,6 +361,7 @@
     S = Object.assign({}, DEFAULTS, saved || {});
     S.blocks = (saved && Array.isArray(saved.blocks) && saved.blocks.length ? saved.blocks : DEFAULTS.blocks).map((b) => Object.assign({}, b));
     S.wrap = Object.assign({}, DEFAULTS.wrap, (saved && saved.wrap) || {});
+    S.upscale = Object.assign({}, DEFAULTS.upscale, (saved && saved.upscale) || {});
     artImg = null; maskCv = null; maskMode = false; gallery = []; workflowText = ""; workflowName = "";
 
     const root = document.createElement("div");
@@ -355,8 +412,24 @@
             <label class="cv-small">Brush size<input id="cvBrush" type="range" min="1" max="30" step="1" value="8"></label>
             <label class="cv-small">Strength <span id="cvMDenVal">${S.maskDenoise}</span><input id="cvMDen" type="range" min="0.3" max="1" step="0.05" value="${S.maskDenoise}"></label>
           </div>
-          <div class="cv-row"><button id="cvMaskGo">Edit masked area</button></div>
-          <div class="cv-small">Paint red over what should change, describe the new content in the prompt above, press <b>Edit masked area</b>. Everything outside the red stays pixel-identical. The result replaces the cover picture (zoom/shift/adjustments are baked in). Any checkpoint works; an "inpainting" checkpoint is best.</div>
+          <label class="cv-check"><input id="cvMaskCrop" type="checkbox" ${S.maskCrop ? "checked" : ""}>Only the masked area, zoomed in (best for hands and faces; keeps the picture's full resolution)</label>
+          <div class="cv-row"><label class="cv-small">Tries<input id="cvMaskTries" type="number" min="1" max="8" value="${S.maskTries}" style="width:60px"></label><button id="cvMaskGo">Edit masked area</button></div>
+          <div class="cv-small">Paint red over what should change, describe the new content in the prompt above, press <b>Edit masked area</b>. Everything outside the red stays pixel-identical. With "Only the masked area" the app zooms into your mask, repaints it at full detail "Tries" times from the same starting picture, and pastes each result back (the mask stays so you can repeat). The result replaces the cover picture (zoom/shift/adjustments are baked in). Any checkpoint works; an "inpainting" checkpoint is best.</div>
+
+          <h4>Upscale <span class="cv-small">(more pixels for print, same picture)</span></h4>
+          <label class="modal-label">Upscale model</label>
+          <select id="cvUpModel"></select>
+          <div class="cv-row">
+            <div><label class="modal-label">Make it</label>
+              <select id="cvUpFactor">${[2, 3, 4].map((f) => `<option value="${f}" ${f === S.upscale.factor ? "selected" : ""}>${f}× bigger</option>`).join("")}</select></div>
+            <div><label class="modal-label">Result</label><div id="cvUpSize" class="cv-small" style="padding-top:6px"></div></div>
+          </div>
+          <label class="cv-check"><input id="cvUpRefine" type="checkbox" ${S.upscale.refine ? "checked" : ""}>Add fine painterly detail (slower; uses the checkpoint above)</label>
+          <label class="cv-small">Detail strength: <span id="cvUpDenVal">${S.upscale.denoise}</span> <span class="cv-small">(low = faithful, high = more new detail)</span><input id="cvUpDen" type="range" min="0.1" max="0.45" step="0.05" value="${S.upscale.denoise}"></label>
+          <label class="modal-label">Detail style (generic words, not the picture's content)</label>
+          <input id="cvUpPrompt" type="text" value="${esc(S.upscale.prompt)}">
+          <div class="cv-row" style="margin-top:8px"><button id="cvUpGo">Upscale picture</button><button id="cvSaveFull" title="Save the picture at its full pixel size">Save picture at full size</button></div>
+          <div id="cvUpHint" class="cv-small"></div>
 
           <h4>2 · Layout</h4>
           <label class="modal-label">Format</label>
@@ -401,7 +474,7 @@
             <label class="cv-small">Shift X<input id="cvOx" type="range" min="-30" max="30" step="0.5" value="${S.ox}"></label>
             <label class="cv-small">Shift Y<input id="cvOy" type="range" min="-30" max="30" step="0.5" value="${S.oy}"></label>
           </div>
-          <div class="cv-small">Tip: drag the cover to move the picture, mouse wheel to zoom, or drop an image file onto it.</div>
+          <div class="cv-small">Tip: drag the cover to move the picture (it snaps to the centre and never shows borders), double-click to centre, mouse wheel to zoom, or drop an image file onto it.</div>
           <div class="cv-row">
             <label class="cv-small">Brightness<input id="cvBright" type="range" min="40" max="160" step="1" value="${S.bright}"></label>
             <label class="cv-small">Contrast<input id="cvContrast" type="range" min="40" max="180" step="1" value="${S.contrast}"></label>
@@ -411,6 +484,7 @@
             <label class="cv-small">Sepia<input id="cvSepia" type="range" min="0" max="100" step="1" value="${S.sepia}"></label>
             <label class="cv-small">Soften<input id="cvBlur" type="range" min="0" max="2" step="0.05" value="${S.blur}"></label>
             <label class="cv-check"><input id="cvFlip" type="checkbox" ${S.flip ? "checked" : ""}>Flip</label>
+            <button id="cvCenter" style="flex:none" title="Put the picture exactly in the middle (double-click the cover does the same)">Center</button>
             <button id="cvReset" style="flex:none">Reset picture</button>
           </div>
           <div class="cv-row">
@@ -424,14 +498,23 @@
           <div class="cv-canvas-wrap"><canvas id="cvCanvas"></canvas></div>
           <div class="modal-buttons" style="width:100%">
             <span class="cv-small" style="flex:1;align-self:center">KDP: disclose AI-generated artwork when publishing.</span>
-            <button id="cvPdf" style="display:none">Export PDF (KDP)</button><button id="cvPng">Export PNG</button><button id="cvJpg">Export JPEG</button><button id="cvClose">Close</button>
+            <button id="cvPdf" style="display:none">Export PDF (KDP)</button><button id="cvArt" title="Save the picture only: no title, author, shading or guides">Export art only</button><button id="cvPng">Export PNG</button><button id="cvJpg">Export JPEG</button><button id="cvClose">Close</button>
           </div>
         </div>
       </div>
     </div>`;
     document.body.appendChild(root);
     const canvas = $("#cvCanvas", root);
-    const redraw = () => { render(canvas); persist(); };
+    // keep the shift inside what the zoom allows (no borders) and show the real range on the sliders
+    function fitShift(snap) {
+      const { mx, my } = shiftLimits(), cl = (v, m) => Math.max(-m, Math.min(m, v));
+      S.ox = cl(S.ox, mx); S.oy = cl(S.oy, my);
+      if (snap) { if (Math.abs(S.ox) < 1) S.ox = 0; if (Math.abs(S.oy) < 1) S.oy = 0; }  // click into the exact centre
+      const set = (id, v, m) => { const el = $("#" + id, root); el.min = -Math.max(m, 0.5); el.max = Math.max(m, 0.5); el.value = v; el.disabled = m < 0.05; };
+      set("cvOx", S.ox, mx); set("cvOy", S.oy, my);
+    }
+    root._fit = fitShift;
+    const redraw = () => { fitShift(); render(canvas); if (root._upHint) root._upHint(); persist(); };
 
     function renderBlocks() {
       $("#cvBlocks", root).innerHTML = ["Title", "Subtitle / tagline", "Author"].map((n, i) => `<div class="cv-small" style="margin-top:8px">${n}</div>` + blockHtml(S.blocks[i], i)).join("");
@@ -449,6 +532,9 @@
     $("#cvDen", root).addEventListener("input", (e) => { S.denoise = parseFloat(e.target.value); $("#cvDenVal", root).textContent = S.denoise; persist(); });
     bind("cvBright", "bright", 1); bind("cvContrast", "contrast", 1); bind("cvSat", "sat", 1); bind("cvSepia", "sepia", 1); bind("cvBlur", "blur", 1);
     $("#cvFlip", root).addEventListener("change", (e) => { S.flip = e.target.checked; redraw(); });
+    const center = () => { S.ox = 0; S.oy = 0; redraw(); };
+    $("#cvCenter", root).addEventListener("click", center);
+    $("#cvCanvas", root).addEventListener("dblclick", () => { if (!maskMode) center(); });
     $("#cvReset", root).addEventListener("click", () => {
       Object.assign(S, { zoom: 1, ox: 0, oy: 0, bright: 100, contrast: 100, sat: 100, blur: 0, sepia: 0, flip: false });
       ["Zoom:zoom", "Ox:ox", "Oy:oy", "Bright:bright", "Contrast:contrast", "Sat:sat", "Blur:blur", "Sepia:sepia"].forEach((p) => { const [i, k] = p.split(":"); $("#cv" + i, root).value = S[k]; });
@@ -464,27 +550,92 @@
       c.clearRect(0, 0, m.width, m.height); c.globalCompositeOperation = "source-over"; c.drawImage(t, 0, 0); render(canvas);
     });
     $("#cvMDen", root).addEventListener("input", (e) => { S.maskDenoise = parseFloat(e.target.value); $("#cvMDenVal", root).textContent = S.maskDenoise; persist(); });
+    $("#cvMaskCrop", root).addEventListener("change", (e) => { S.maskCrop = e.target.checked; persist(); });
+    $("#cvMaskTries", root).addEventListener("input", (e) => { S.maskTries = Math.max(1, Math.min(8, parseInt(e.target.value, 10) || 1)); persist(); });
     $("#cvMaskGo", root).addEventListener("click", async () => {
       if (busy) return;
       if (!artImg) { setStatus(root, "Upload a picture or generate one first.", true); return; }
       if (S.mode === "custom") { setStatus(root, "Masked edit uses the built-in workflow. Switch Workflow to Built-in.", true); return; }
       ensureMask();
       if (!maskHasPixels()) { setStatus(root, "Paint the area to change first (Paint mask).", true); return; }
-      const baked = bakeForAI(Math.max(...S.genSize.split("x").map(Number)));
       const neg = [S.negative.trim(), NEG_BASE].filter(Boolean).join(", ");
-      busy = true; $("#cvGen", root).disabled = true; $("#cvMaskGo", root).disabled = true; $("#cvCancel", root).disabled = false;
-      setStatus(root, "Editing masked area…");
-      const params = { checkpoint: S.checkpoint, prompt: S.prompt, negative: neg, width: baked.w, height: baked.h, seed: Math.floor(Math.random() * 1e15),
-        steps: S.steps, cfg: S.cfg, sampler: S.sampler, scheduler: S.scheduler, initImageDataUrl: baked.art, maskDataUrl: baked.mask, denoise: S.maskDenoise };
-      const r = await api.comfyGenerate({ url: S.url, mode: "builtin", params, workflowText: "" });
-      busy = false; $("#cvGen", root).disabled = false; $("#cvMaskGo", root).disabled = false; $("#cvCancel", root).disabled = true;
+      const resetView = () => {
+        Object.assign(S, { zoom: 1, ox: 0, oy: 0, bright: 100, contrast: 100, sat: 100, blur: 0, sepia: 0, flip: false });
+        ["Zoom:zoom", "Ox:ox", "Oy:oy", "Bright:bright", "Contrast:contrast", "Sat:sat", "Blur:blur", "Sepia:sepia"].forEach((q) => { const [i, k] = q.split(":"); $("#cv" + i, root).value = S[k]; });
+        $("#cvFlip", root).checked = false;
+      };
+      busy = true; $("#cvGen", root).disabled = true; $("#cvMaskGo", root).disabled = true; $("#cvUpGo", root).disabled = true; $("#cvCancel", root).disabled = false;
+      const done = () => { busy = false; $("#cvGen", root).disabled = false; $("#cvMaskGo", root).disabled = false; $("#cvUpGo", root).disabled = false; $("#cvCancel", root).disabled = true; };
+      try {
+        if (S.maskCrop) {
+          const [gw, gh] = S.genSize.split("x").map(Number);
+          const job = bakeCrop(gw * gh);
+          const tries = Math.max(1, Math.min(8, S.maskTries | 0 || 1));
+          let first = null, made = 0;
+          for (let i = 0; i < tries; i++) {
+            setStatus(root, `Repainting the masked area (zoomed ${job.zoomFactor.toFixed(1)}×) — try ${i + 1}/${tries}…`);
+            const params = { checkpoint: S.checkpoint, prompt: S.prompt, negative: neg, width: job.rw, height: job.rh, seed: Math.floor(Math.random() * 1e15),
+              steps: S.steps, cfg: S.cfg, sampler: S.sampler, scheduler: S.scheduler, initImageDataUrl: job.art, maskDataUrl: job.mask, denoise: S.maskDenoise };
+            const r = await api.comfyGenerate({ url: S.url, mode: "builtin", params, workflowText: "" });
+            if (!r.ok) { setStatus(root, r.error, true); break; }
+            const url = await pasteCrop(job, r.images[0].dataUrl);
+            const im = addGallery(root, url); if (!first) first = im; made++;
+          }
+          done();
+          if (first) { resetView(); first.click(); setStatus(root, `Done — ${made} version(s) added as thumbnails; click one to use it. The mask stays, so you can press the button again for more.`); }
+          return;
+        }
+        const baked = bakeForAI(Math.max(...S.genSize.split("x").map(Number)));
+        setStatus(root, "Editing masked area…");
+        const params = { checkpoint: S.checkpoint, prompt: S.prompt, negative: neg, width: baked.w, height: baked.h, seed: Math.floor(Math.random() * 1e15),
+          steps: S.steps, cfg: S.cfg, sampler: S.sampler, scheduler: S.scheduler, initImageDataUrl: baked.art, maskDataUrl: baked.mask, denoise: S.maskDenoise };
+        const r = await api.comfyGenerate({ url: S.url, mode: "builtin", params, workflowText: "" });
+        done();
+        if (!r.ok) { setStatus(root, r.error, true); return; }
+        resetView();
+        ensureMask().getContext("2d").clearRect(0, 0, maskCv.width, maskCv.height);
+        const im = addGallery(root, r.images[0].dataUrl); im.click();
+        setStatus(root, "Done — masked area repainted. Mask cleared; paint again to keep editing.");
+      } catch (e) { done(); setStatus(root, String(e.message || e), true); }
+    });
+    $("#cvUpFactor", root).addEventListener("change", () => { S.upscale.factor = parseInt($("#cvUpFactor", root).value, 10) || 3; updateUpHint(); persist(); });
+    $("#cvUpModel", root).addEventListener("change", (e) => { S.upscale.model = e.target.value; persist(); });
+    $("#cvUpRefine", root).addEventListener("change", (e) => { S.upscale.refine = e.target.checked; persist(); });
+    $("#cvUpDen", root).addEventListener("input", (e) => { S.upscale.denoise = parseFloat(e.target.value); $("#cvUpDenVal", root).textContent = S.upscale.denoise; persist(); });
+    $("#cvUpPrompt", root).addEventListener("input", (e) => { S.upscale.prompt = e.target.value; persist(); });
+    $("#cvSaveFull", root).addEventListener("click", async () => {
+      if (!currentArtSrc) { setStatus(root, "No picture on the cover yet.", true); return; }
+      let src = currentArtSrc;
+      if (!/^data:image\/(png|jpeg);base64,/.test(src)) {
+        const c = document.createElement("canvas"); c.width = artImg.width; c.height = artImg.height;
+        c.getContext("2d").drawImage(artImg, 0, 0); src = c.toDataURL("image/png");
+      }
+      const title = (S.blocks[0].text || "cover").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_") || "cover";
+      const r = await api.saveImage(src, title + `_picture_${artImg.width}x${artImg.height}`);
+      if (r && r.ok) setStatus(root, "Saved: " + r.filePath); else if (r && r.error) setStatus(root, r.error, true);
+    });
+    $("#cvUpGo", root).addEventListener("click", async () => {
+      if (busy) return;
+      if (!artImg || !currentArtSrc) { setStatus(root, "Upload a picture or generate one first.", true); return; }
+      if (!S.upscale.model) { setStatus(root, "No upscale model selected. Install RealESRGAN_x4plus.pth in ComfyUI\\models\\upscale_models, restart ComfyUI and press Connect.", true); return; }
+      const f = parseInt($("#cvUpFactor", root).value, 10) || 3;
+      const targetW = artImg.width * f, targetH = artImg.height * f;
+      const params = { imageDataUrl: currentArtSrc, model: S.upscale.model, targetW, targetH, refine: null };
+      if (S.upscale.refine) {
+        const long = Math.max(artImg.width, artImg.height), k = Math.max(1, 1920 / long);
+        params.refine = {
+          checkpoint: S.checkpoint, prompt: S.upscale.prompt, negative: [S.negative.trim(), NEG_BASE].filter(Boolean).join(", "),
+          width: artImg.width * k, height: artImg.height * k, seed: Math.floor(Math.random() * 1e15),
+          steps: Math.max(20, Math.min(S.steps, 30)), cfg: Math.min(S.cfg, 6), sampler: S.sampler, scheduler: S.scheduler, denoise: S.upscale.denoise,
+        };
+      }
+      busy = true; $("#cvGen", root).disabled = true; $("#cvMaskGo", root).disabled = true; $("#cvUpGo", root).disabled = true; $("#cvCancel", root).disabled = false;
+      setStatus(root, `Upscaling to ${targetW}×${targetH}${params.refine ? " with detail pass" : ""}… (can take a few minutes the first time)`);
+      const r = await api.comfyUpscale({ url: S.url, params });
+      busy = false; $("#cvGen", root).disabled = false; $("#cvMaskGo", root).disabled = false; $("#cvUpGo", root).disabled = false; $("#cvCancel", root).disabled = true;
       if (!r.ok) { setStatus(root, r.error, true); return; }
-      Object.assign(S, { zoom: 1, ox: 0, oy: 0, bright: 100, contrast: 100, sat: 100, blur: 0, sepia: 0, flip: false });
-      ["Zoom:zoom", "Ox:ox", "Oy:oy", "Bright:bright", "Contrast:contrast", "Sat:sat", "Blur:blur", "Sepia:sepia"].forEach((q) => { const [i, k] = q.split(":"); $("#cv" + i, root).value = S[k]; });
-      $("#cvFlip", root).checked = false;
-      ensureMask().getContext("2d").clearRect(0, 0, maskCv.width, maskCv.height);
       const im = addGallery(root, r.images[0].dataUrl); im.click();
-      setStatus(root, "Done — masked area repainted. Mask cleared; paint again to keep editing.");
+      setStatus(root, `Done — picture is now ${targetW}×${targetH}. Position, zoom and adjustments are unchanged.${r.note ? " " + r.note : ""}`, !!r.note);
     });
     // drag to move, wheel to zoom, drop a file
     let drag = null;
@@ -506,9 +657,9 @@
       if (painting) { paintAt(e); return; }
       if (!drag) return; const r = canvas.getBoundingClientRect();
       const ga = geom().art, kx = canvas.width / ga.w, ky = canvas.height / ga.h;
-      S.ox = Math.max(-30, Math.min(30, drag.ox + ((e.clientX - drag.x) / r.width) * 100 * kx));
-      S.oy = Math.max(-30, Math.min(30, drag.oy + ((e.clientY - drag.y) / r.height) * 100 * ky));
-      $("#cvOx", root).value = S.ox; $("#cvOy", root).value = S.oy; render(canvas);
+      S.ox = drag.ox + ((e.clientX - drag.x) / r.width) * 100 * kx;
+      S.oy = drag.oy + ((e.clientY - drag.y) / r.height) * 100 * ky;
+      fitShift(true); render(canvas);
     });
     canvas.addEventListener("pointerup", () => { painting = false; lastPt = null; if (drag) { drag = null; persist(); } });
     canvas.addEventListener("wheel", (e) => { e.preventDefault(); S.zoom = Math.max(1, Math.min(2.5, S.zoom * (e.deltaY < 0 ? 1.05 : 0.95))); $("#cvZoom", root).value = S.zoom; redraw(); }, { passive: false });
@@ -562,6 +713,25 @@
       sel.innerHTML = items.map((x) => `<option ${x === cur ? "selected" : ""}>${esc(x)}</option>`).join("");
       return items.includes(cur) ? cur : items[0] || "";
     }
+    let upscalers = [];
+    function needFactor() {
+      if (!artImg) return 0;
+      const ga = geom().art;
+      return Math.max(ga.w / artImg.width, ga.h / artImg.height) * S.zoom;
+    }
+    function updateUpHint() {
+      const f = parseInt($("#cvUpFactor", root).value, 10) || 3;
+      const out = $("#cvUpSize", root), hint = $("#cvUpHint", root);
+      if (!artImg) { out.textContent = "—"; hint.textContent = "Upload or generate a picture first."; return; }
+      const w = artImg.width * f, h = artImg.height * f;
+      out.textContent = `${artImg.width}×${artImg.height} → ${w}×${h}`;
+      const need = needFactor();
+      let msg = need > 1.02
+        ? `Your layout needs about ${Math.ceil(artImg.width * need)}×${Math.ceil(artImg.height * need)} pixels for sharp 300 dpi printing (the picture is ${artImg.width}×${artImg.height}).`
+        : "The picture already has enough pixels for the current layout; upscaling is optional.";
+      if (!upscalers.length) msg = "No upscale model found in ComfyUI. Put RealESRGAN_x4plus.pth into ComfyUI\\models\\upscale_models, restart ComfyUI and press Connect. " + msg;
+      hint.textContent = msg;
+    }
     async function connect() {
       S.url = $("#cvUrl", root).value.trim();
       $("#cvConn", root).textContent = "Connecting…"; $("#cvConn", root).className = "cv-status";
@@ -571,8 +741,13 @@
       S.checkpoint = fillSelect("cvCkpt", r.checkpoints, S.checkpoint);
       S.sampler = fillSelect("cvSampler", r.samplers, S.sampler, "euler");
       S.scheduler = fillSelect("cvSched", r.schedulers, S.scheduler, "normal");
+      upscalers = r.upscalers || [];
+      const pref = upscalers.find((n) => n === S.upscale.model) || upscalers.find((n) => /realesrgan.*x4|x4.*realesrgan/i.test(n)) || upscalers.find((n) => /x?4x?/i.test(n)) || upscalers[0] || "";
+      S.upscale.model = fillSelect("cvUpModel", upscalers, pref);
+      updateUpHint();
       persist();
     }
+    root._upHint = updateUpHint;
     $("#cvConnect", root).addEventListener("click", connect);
     fillSelect("cvCkpt", S.checkpoint ? [S.checkpoint] : [], S.checkpoint);
     fillSelect("cvSampler", [S.sampler], S.sampler); fillSelect("cvSched", [S.scheduler], S.scheduler);
@@ -632,6 +807,16 @@
       const title = (S.blocks[0].text || "cover").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_") || "cover";
       const r = await api.savePdf({ dataUrl: url, wPx: g.W, hPx: g.H, wPt: g.inW * 72, hPt: g.inH * 72, name: title + "_wrap" });
       if (r && r.ok) setStatus(root, "Saved: " + r.filePath); else if (r && r.error) setStatus(root, r.error, true);
+    });
+    $("#cvArt", root).addEventListener("click", async () => {
+      if (!artImg) { setStatus(root, "No picture on the cover yet.", true); return; }
+      const ga = geom().art, c = document.createElement("canvas");
+      c.width = Math.round(ga.w); c.height = Math.round(ga.h);
+      const cx = c.getContext("2d"); cx.fillStyle = "#101010"; cx.fillRect(0, 0, c.width, c.height);
+      drawArt(cx, c.width, c.height, { x: 0, y: 0, w: c.width, h: c.height });
+      const title = (S.blocks[0].text || "cover").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_") || "cover";
+      const r = await api.saveImage(c.toDataURL("image/png"), title + "_art_only");
+      if (r && r.ok) setStatus(root, "Saved art only: " + r.filePath); else if (r && r.error) setStatus(root, r.error, true);
     });
     $("#cvPng", root).addEventListener("click", () => exportAs("image/png"));
     $("#cvJpg", root).addEventListener("click", () => exportAs("image/jpeg"));

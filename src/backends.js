@@ -1,7 +1,10 @@
-function buildPrompt({ mode, context, memory, sceneStage, instruction, selectedText, sourceText, previousSource, previousTarget, translationBrief, chapterKind }) {
+function buildPrompt({ mode, context, memory, sceneStage, instruction, selectedText, sourceText, previousSource, previousTarget, translationBrief, chapterKind, retrieved }) {
   const parts = [];
   if (memory?.trim()) parts.push(`[STORY MEMORY / STYLE NOTES]\n${memory.trim()}`);
   if (sceneStage?.trim()) parts.push(`[CURRENT SCENE STAGE]\n${sceneStage.trim()}`);
+  if (retrieved?.trim() && mode !== "translate") {
+    parts.push(`[RELEVANT PASSAGES FROM THE AUTHOR'S BOOK AND RESEARCH NOTES — facts to stay consistent with; use them silently, never copy them into the text]\n${retrieved.trim()}`);
+  }
   if (instruction?.trim()) parts.push(`[INSTRUCTION]\n${instruction.trim()}`);
 
   if (mode === "translate") {

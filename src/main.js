@@ -7,6 +7,8 @@ const git = require("./gitCommit");
 const docxc = require("./docxConvert");
 const comfy = require("./comfy");
 const { buildImagePdf } = require("./pdfImage");
+const research = require("./research");
+const bookmemory = require("./bookmemory");
 
 const configDir = path.join(app.getPath("userData"), "scrittoia-config");
 const keysFile = path.join(configDir, "keys.enc");
@@ -209,6 +211,30 @@ ipcMain.handle("comfy:generate", async (_e, { url, mode, params, workflowText })
   }
 });
 
+ipcMain.handle("comfy:upscale", async (_e, { url, params }) => {
+  try {
+    const image = await comfy.uploadImage(url, params.imageDataUrl, "scrittoia_upscale_in");
+    const base = { image, model: params.model, targetW: params.targetW, targetH: params.targetH };
+    const mp = (base.targetW * base.targetH) / 1e6;
+    if (!(mp > 0) || mp > 60) throw new Error("That size is too large (over 60 megapixels). Choose a smaller factor.");
+    let note = "";
+    if (params.refine) {
+      try {
+        const images = await comfy.runWorkflow(url, comfy.buildUpscaleWorkflow({ ...base, refine: params.refine }), { timeoutMs: 40 * 60 * 1000 });
+        return { ok: true, images, note };
+      } catch (e) {
+        const msg = String(e.message || e);
+        if (/^Cancelled/.test(msg) || /Can't reach ComfyUI/.test(msg)) throw e;
+        note = "The detail pass failed (" + msg.slice(0, 200) + "), so this is the plain upscale.";
+      }
+    }
+    const images = await comfy.runWorkflow(url, comfy.buildUpscaleWorkflow(base), { timeoutMs: 20 * 60 * 1000 });
+    return { ok: true, images, note };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+
 ipcMain.handle("comfy:interrupt", async (_e, url) => comfy.interrupt(url));
 
 ipcMain.handle("image:save", async (_e, dataUrl, suggestedName) => {
@@ -332,6 +358,29 @@ ipcMain.handle("ai:chat", async (_e, provider, opts) => {
   }
   return ai.chat(provider, opts, apiKey);
 });
+
+// ---------- research (web) and book memory (local search over the author\'s own text) ----------
+bookmemory.setCacheFile(path.join(configDir, "bookmemory.json"));
+
+ipcMain.handle("research:search", async (_e, { query, wiki, web, searxUrl }) => {
+  try {
+    const braveKey = web ? await resolveApiKey("brave") : null;
+    return { ok: true, ...(await research.search(query, { wiki, web, braveKey, searxUrl })) };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+});
+ipcMain.handle("research:read", async (_e, { items, query }) => {
+  try { return { ok: true, ...(await research.read(items, query)) }; }
+  catch (e) { return { ok: false, error: String(e.message || e) }; }
+});
+ipcMain.handle("book:sync", async (_e, { docs, model, useEmbeddings }) => {
+  try { return { ok: true, ...(await bookmemory.sync(docs || [], { model: model || undefined, useEmbeddings: useEmbeddings !== false })) }; }
+  catch (e) { return { ok: false, error: String(e.message || e) }; }
+});
+ipcMain.handle("book:query", async (_e, { query, k, maxChars, excludeTexts, model }) => {
+  try { return { ok: true, ...(await bookmemory.query(query, { k, maxChars, excludeTexts, model: model || undefined })) }; }
+  catch (e) { return { ok: false, error: String(e.message || e) }; }
+});
+ipcMain.handle("book:status", async () => bookmemory.status());
 
 // ---------- Git commit & push ----------
 ipcMain.handle("dialog:selectFolder", async () => {

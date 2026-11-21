@@ -235,7 +235,7 @@ text, ComfyUI makes pictures.
 2. Edit the Title / Subtitle / Author blocks: text, font, colour, size, position. Fonts must be installed
    on your computer. Use **Top shade / Bottom shade** to keep lettering readable.
 3. Move the picture by dragging the cover, zoom with the mouse wheel, fine-tune with the sliders.
-4. **Export PNG** (or JPEG). Settings are remembered next time.
+4. **Export PNG** (or JPEG). Settings are remembered next time. **Export art only** saves just the picture (no title, author, shading or guides), e.g. as a clean backup.
 
 ### D. Use your own picture
 - **Upload my picture…** (or drop an image file on the cover). Brightness, contrast, saturation, sepia,
@@ -245,9 +245,40 @@ text, ComfyUI makes pictures.
   Click a result and generate again to refine. Needs ComfyUI + checkpoint.
 - **Repaint only part of it (masked edit):** press **Paint mask**, paint over the area to change (red),
   describe the new content in the prompt, press **Edit masked area**. Everything outside the red stays
-  identical; the result replaces the picture and the mask clears. Eraser / Clear / Invert help.
+  identical; the result replaces the picture. Eraser / Clear / Invert help.
+- **Hands, faces and other small details:** keep **Only the masked area, zoomed in** ticked (default). The app
+  cuts out your mask with some surroundings, enlarges it so the model has enough pixels to draw fingers or
+  eyes properly, repaints it **Tries** times (each from the same starting picture) and pastes every result
+  back at the picture's full resolution. Pick the best thumbnail. The mask stays so you can run it again.
+  Tips: press **Reset picture** first; use the checkpoint that made the picture; describe only what is in the
+  masked area ("two pale hands resting clasped in the lap of a red linen dress, five fingers each"); put
+  "extra fingers, fused fingers, deformed hands" in the negative prompt; Strength 0.6 to 0.8. If fingers keep
+  failing, hide the hands in the sleeves instead. Untick the option to repaint the whole picture at model size.
   Strength 0.9 = full repaint of that area. An "inpainting" checkpoint gives cleaner edges, any works.
   Uses the built-in workflow.
+
+**Moving the picture:** drag the cover to move the picture. It never shows borders (it stops at the frame edge), it snaps to the exact centre when you get close, **double-click** the cover or press **Center** to centre it, and the Shift sliders only offer the range that still fills the frame. Zoom in a little to get room to move.
+
+### Upscale (print-quality resolution)
+
+A picture from ComfyUI (832×1216) or from an online AI (often 800×1280) is fine for a Kindle cover but too small for a paperback. **Upscale** in the cover window makes it 2×, 3× or 4× bigger without changing the picture.
+
+**One-time setup**
+1. Download **RealESRGAN_x4plus.pth** (the official Real-ESRGAN model, BSD-3 licence, fine for a book you sell): https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth
+2. Put it in `C:\ComfyUI\models\upscale_models`
+3. Restart ComfyUI, then press **Connect** in the cover window. The model appears in "Upscale model".
+4. Careful with other upscale models: some popular ones (for example 4x-UltraSharp) are licensed for non-commercial use only. Check the licence before using one for a book you sell.
+
+**Every time**
+1. Put the picture on the cover (generate, click a thumbnail, or Upload my picture…).
+2. Under **Upscale**, leave "3× bigger" for a 6×9 paperback or full wrap (the hint under the button says how many pixels your layout needs). 2× is enough for Kindle.
+3. Keep **Add fine painterly detail** ticked for best quality. It upscales, gently repaints the picture at low strength with your checkpoint (it adds real brush and stone texture instead of smooth plastic), then upscales again. Detail strength 0.25 is a good start; lower is more faithful, higher invents more.
+4. Press **Upscale picture**. It takes a few minutes. The result appears as a new thumbnail and replaces the picture on the cover. Position, zoom and colour adjustments stay as they were.
+5. **Save picture at full size** writes the full-resolution PNG, if you want to keep it.
+
+If the detail pass fails (for example not enough graphics memory), the app automatically falls back to the plain upscale and tells you. Untick the detail option to skip it. If you see an out-of-memory error, choose 2× or close other programs.
+
+Note: every upscaled picture is saved in the thumbnail list, and a 4× picture is a large file. Delete thumbnails you don't need (the × button).
 
 ### E. Other models (advanced)
 For FLUX GGUF, Qwen-Image etc.: build the workflow in ComfyUI, **Export (API)** it, then in the Cover
@@ -293,3 +324,44 @@ In the Cover window, **Format → Full paperback wrap**. Settings:
 
 Changing the page count changes the spine and the whole canvas, so set the final page count last, after the
 interior is final. Masked edit and image-to-image work on the front picture in this mode too.
+
+## Research (web) and Book Memory (search your own book)
+
+### Research…  (toolbar)
+Looks up facts for the story and turns them into short, sourced notes.
+1. Type a question (or select a short phrase in the editor first, it is pre-filled) and press **Search**.
+   Sources: **Wikipedia** (English / Italian / German / French, no key needed) and optional **Web search**.
+   You can also paste web page addresses directly (one per line); no search service is needed for that.
+2. Tick the results to read (the best two per source are pre-ticked) and press **Read selected and make notes**.
+   The app downloads the pages, picks the passages most relevant to your question and asks the selected
+   model (the local model by default) to write short notes **using only those passages**, in English,
+   Italian, German or French. "Not found in the sources" is written where the text has no answer.
+3. Check the notes against the sources (open *Passages the notes are based on*), edit them, then:
+   - **Save to Research notes**: adds them, with sources and date, to the notes library (used by Book Memory), or
+   - **Also add to Story Memory**: copies them into the lorebook so every prompt includes them (keep these short; the context window is small).
+
+**Web search setup (optional):** paste a **Brave Search API key** (brave.com/search/api; check their current free
+allowance) in Research → Settings, or give the address of your own **SearXNG** server (JSON output enabled).
+The key is stored encrypted on your computer, like the AI keys.
+
+**Privacy:** search words and the addresses you read go over the internet. Your manuscript is never sent to a
+search engine. With a hosted writing model (Claude, ChatGPT, Grok) the retrieved passages are sent to that
+provider to write the notes; with the local model they stay on your computer.
+Treat the notes as leads: small models can misread a source, so check anything important.
+
+### Book Memory  (right panel)
+The writing model only sees about 8,000 tokens at a time. Book Memory lets it "remember" the rest of your book:
+the Italian and English manuscripts, the Story Memory and the research notes are cut into passages and indexed.
+When you press **Continue Writing**, **Rewrite Selection** or send a chat message, the app finds the passages most
+relevant to what you are doing (the last lines, your instruction, your question) and adds them to the request,
+skipping text that is already in it.
+
+Setup:
+1. Install the embedding model once:  `ollama pull nomic-embed-text`  (about 270 MB; it runs on the CPU, so it
+   does not push the writing model out of the graphics card).
+2. Tick **Search my book and notes while writing**. The first indexing of a full book can take a minute or two;
+   after that only changed text is re-indexed. **Rebuild** forces a full re-read.
+3. **Passages** sets how many are added per request (default 4, about 1,000 tokens).
+The status line shows "semantic search" (embeddings working) or "keyword search" (the embedding model is missing
+or Ollama is off; it still works, less cleverly). Memory is not used for the chapter translation, which has its
+own glossary and continuity text.

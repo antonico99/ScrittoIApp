@@ -58,10 +58,14 @@ async function getInfo(rawUrl) {
   };
   const first = (n, field) => {
     const v = n?.input?.required?.[field];
-    return Array.isArray(v) && Array.isArray(v[0]) ? v[0] : [];
+    if (!Array.isArray(v)) return [];
+    if (Array.isArray(v[0])) return v[0];                                  // older ComfyUI: [["a","b"], {...}]
+    if (v[0] === "COMBO" && Array.isArray(v[1]?.options)) return v[1].options; // newer ComfyUI: ["COMBO", {options:[...]}]
+    return [];
   };
-  const [ckpt, ks] = await Promise.all([info("CheckpointLoaderSimple"), info("KSampler")]);
+  const [ckpt, ks, up] = await Promise.all([info("CheckpointLoaderSimple"), info("KSampler"), info("UpscaleModelLoader")]);
   return {
+    upscalers: first(up, "model_name"),
     url: base,
     gpu,
     checkpoints: first(ckpt, "ckpt_name"),
@@ -128,6 +132,45 @@ function buildTxt2Img(p) {
     6: { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] } },
     7: { class_type: "SaveImage", inputs: { filename_prefix: "ScrittoIA_cover", images: ["6", 0] } },
   };
+}
+
+/** Upscale graph: AI upscale model (usually x4) -> exact target size (Lanczos).
+    With p.refine: the x4 result is brought to a working size, gently re-painted
+    by the checkpoint at low denoise (adds real painterly detail, keeps the
+    picture), then upscaled by the model again and fitted to the target size. */
+function buildUpscaleWorkflow(p) {
+  const tw = Math.round(p.targetW), th = Math.round(p.targetH);
+  if (!(tw > 0 && th > 0)) throw new Error("Bad target size.");
+  if (!p.model) throw new Error("Pick an upscale model first.");
+  const wf = {
+    1: { class_type: "LoadImage", inputs: { image: p.image } },
+    2: { class_type: "UpscaleModelLoader", inputs: { model_name: p.model } },
+    3: { class_type: "ImageUpscaleWithModel", inputs: { upscale_model: ["2", 0], image: ["1", 0] } },
+  };
+  let last = ["3", 0];
+  const r = p.refine;
+  if (r) {
+    if (!r.checkpoint) throw new Error("Pick a checkpoint first (needed for the detail pass).");
+    const rw = Math.max(8, Math.round(r.width / 8) * 8), rh = Math.max(8, Math.round(r.height / 8) * 8);
+    wf[4] = { class_type: "ImageScale", inputs: { image: last, upscale_method: "lanczos", width: rw, height: rh, crop: "disabled" } };
+    wf[5] = { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: r.checkpoint } };
+    wf[6] = { class_type: "CLIPTextEncode", inputs: { text: r.prompt || "", clip: ["5", 1] } };
+    wf[7] = { class_type: "CLIPTextEncode", inputs: { text: r.negative || "", clip: ["5", 1] } };
+    wf[8] = { class_type: "VAEEncode", inputs: { pixels: ["4", 0], vae: ["5", 2] } };
+    wf[9] = {
+      class_type: "KSampler",
+      inputs: {
+        seed: r.seed, steps: r.steps ?? 24, cfg: r.cfg ?? 5.5, sampler_name: r.sampler || "euler", scheduler: r.scheduler || "normal",
+        denoise: r.denoise ?? 0.25, model: ["5", 0], positive: ["6", 0], negative: ["7", 0], latent_image: ["8", 0],
+      },
+    };
+    wf[10] = { class_type: "VAEDecode", inputs: { samples: ["9", 0], vae: ["5", 2] } };
+    wf[11] = { class_type: "ImageUpscaleWithModel", inputs: { upscale_model: ["2", 0], image: ["10", 0] } };
+    last = ["11", 0];
+  }
+  wf[20] = { class_type: "ImageScale", inputs: { image: last, upscale_method: "lanczos", width: tw, height: th, crop: "disabled" } };
+  wf[21] = { class_type: "SaveImage", inputs: { filename_prefix: "ScrittoIA_upscale", images: ["20", 0] } };
+  return wf;
 }
 
 const isLink = (v) => Array.isArray(v) && v.length === 2 && (typeof v[0] === "string" || typeof v[0] === "number");
@@ -309,5 +352,5 @@ async function interrupt(rawUrl) {
 
 module.exports = {
   DEFAULT_URL, normalizeUrl, getInfo, uploadImage, buildInpaintWorkflow, buildBuiltinWorkflow, injectIntoWorkflow,
-  validateApiWorkflow, runWorkflow, interrupt,
+  validateApiWorkflow, runWorkflow, interrupt, buildUpscaleWorkflow,
 };

@@ -321,3 +321,24 @@ textarea::-webkit-resizer {
 .cv-thumb-x { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0; line-height: 16px; font-size: 14px;
   border-radius: 50%; border: none; background: rgba(0,0,0,.7); color: #fff; cursor: pointer; opacity: 0; }
 .cv-thumb:hover .cv-thumb-x { opacity: 1; }
+
+/* ---------- Research dialog ---------- */
+.rs-modal { width: min(980px, 96vw); height: 90vh; display: flex; flex-direction: column; }
+.rs-body { flex: 1; min-height: 0; overflow-y: auto; padding-right: 6px; }
+.rs-modal input[type=text], .rs-modal input[type=password], .rs-modal select, .rs-modal textarea {
+  width: 100%; box-sizing: border-box; background: #1b1b1b; color: inherit; border: 1px solid #3c3c3c; border-radius: 4px; padding: 5px 7px; font: inherit; }
+.rs-modal textarea { resize: vertical; }
+.rs-row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.rs-row > * { min-width: 0; }
+.rs-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 0.9em; }
+.rs-checks label { display: flex; align-items: center; gap: 4px; }
+.rs-modal h4 { margin: 16px 0 4px; font-size: 0.95em; border-bottom: 1px solid #3c3c3c; padding-bottom: 3px; }
+.rs-result { display: flex; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #2c2c2c; }
+.rs-result .t { font-weight: 600; }
+.rs-result .u { font-size: 0.75em; opacity: 0.55; word-break: break-all; }
+.rs-result .s { font-size: 0.85em; opacity: 0.8; }
+.rs-badge { font-size: 0.7em; padding: 1px 5px; border-radius: 3px; background: #3a3a3a; margin-left: 6px; }
+.rs-status { font-size: 0.85em; opacity: 0.85; margin-top: 6px; white-space: pre-wrap; }
+.rs-status.err { color: #ff8a80; opacity: 1; }
+.rs-modal details { margin-top: 8px; font-size: 0.85em; }
+.rs-modal details pre { white-space: pre-wrap; max-height: 220px; overflow: auto; background: #1b1b1b; padding: 6px; border-radius: 4px; }

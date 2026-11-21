@@ -22,6 +22,7 @@
         <button id="splitViewBtn" class="toggle active">Split View</button>
         <button id="searchBtn" class="toggle">Search</button>
         <span class="spacer"></span>
+        <button id="researchBtn" title="Look up facts for the story (Wikipedia, web) and make research notes">Research…</button>
         <button id="coverBtn" title="Make a book cover (ComfyUI artwork + title layout)">Cover…</button>
         <button id="proseModeBtn" class="toggle">Prose Mode</button>
         <button id="spellCheckBtn" class="toggle active">Spellcheck</button>
@@ -107,6 +108,15 @@
       <div class="pane-header">Story Memory / Lorebook</div>
       <textarea id="memory" rows="12" placeholder="Characters, voices, world facts…"></textarea>
 
+      <div class="pane-header">Book Memory</div>
+      <label class="row" style="gap:6px;"><input type="checkbox" id="bookMemOn"> Search my book and notes while writing</label>
+      <div class="row" style="margin-top:4px;gap:4px;">
+        <input id="bookMemK" type="number" min="1" max="8" value="4" style="width:52px;" title="How many passages to add to each request">
+        <input id="bookMemModel" type="text" value="nomic-embed-text" title="Ollama embedding model (ollama pull nomic-embed-text)" />
+        <button id="bookMemRebuild" title="Re-read the manuscripts and notes now">Rebuild</button>
+      </div>
+      <div id="bookMemStatus" class="muted"></div>
+
       <div class="pane-header">Translation Brief</div>
       <textarea id="translationBrief" rows="9" placeholder="How the English translation should read…"></textarea>
 
@@ -179,5 +189,6 @@
   <script src="spellcheck.js"></script>
   <script src="renderer.js"></script>
   <script src="cover.js"></script>
+  <script src="research-ui.js"></script>
 </body>
 </html>
