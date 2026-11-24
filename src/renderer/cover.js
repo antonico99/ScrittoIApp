@@ -26,6 +26,7 @@
       on: false, trim: "6 x 9", pages: 300, paper: "white", backStyle: "solid", backColor: "#0b0b0b", spineColor: "#0b0b0b",
       tagline: "", blurb: "", footer: "", backFont: "Georgia", textColor: "#e8dcc6", tagSize: 4.2, blurbSize: 3.2, blurbY: 24,
       guides: true,
+      backPic: { has: false, dark: 0.4, zoom: 1, ox: 0, oy: 0, blur: 0 },
     },
     blocks: [
       { text: "AFTER HER", font: "Georgia", size: 13, y: 13, color: "#f4e6cf", spacing: 6, upper: true, shadow: true, bold: true },
@@ -34,7 +35,7 @@
     ],
   };
 
-  let currentArtSrc = null, S = null, workflowText = "", workflowName = "", artImg = null, busy = false, gallery = [], saveTimer = null;
+  let backImg = null, currentArtSrc = null, S = null, workflowText = "", workflowName = "", artImg = null, busy = false, gallery = [], saveTimer = null;
 
   function persist() { clearTimeout(saveTimer); saveTimer = setTimeout(() => api.coverSave && api.coverSave(S), 400); }
 
@@ -190,6 +191,19 @@
       const dw = artImg.width * base, dh = artImg.height * base;
       ctx.filter = `blur(${Math.round(g.W * 0.01)}px) brightness(40%) saturate(80%)`;
       ctx.drawImage(artImg, (R.w - dw) / 2, (R.h - dh) / 2, dw, dh);
+      ctx.restore();
+    }
+    if (w.backStyle === "picture" && backImg) {
+      const bp = w.backPic, R = { x: 0, y: 0, w: g.bleed + g.trimW, h: g.H };
+      ctx.save(); ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip();
+      const base = Math.max(R.w / backImg.width, R.h / backImg.height) * Math.max(1, bp.zoom);
+      const dw = backImg.width * base, dh = backImg.height * base, mx = (dw - R.w) / 2, my = (dh - R.h) / 2;
+      const dx = (R.w - dw) / 2 + Math.max(-mx, Math.min(mx, (bp.ox / 100) * R.w)), dy = (R.h - dh) / 2 + Math.max(-my, Math.min(my, (bp.oy / 100) * R.h));
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+      if (bp.blur > 0) ctx.filter = `blur(${Math.round((bp.blur / 100) * R.w)}px)`;
+      ctx.drawImage(backImg, dx, dy, dw, dh);
+      ctx.filter = "none";
+      if (bp.dark > 0) { ctx.fillStyle = `rgba(0,0,0,${bp.dark})`; ctx.fillRect(R.x, R.y, R.w, R.h); }   // keeps the blurb readable
       ctx.restore();
     }
     ctx.fillStyle = w.spineColor; ctx.fillRect(g.spineR.x, 0, g.spineR.w, g.H);
@@ -362,6 +376,8 @@
     S.blocks = (saved && Array.isArray(saved.blocks) && saved.blocks.length ? saved.blocks : DEFAULTS.blocks).map((b) => Object.assign({}, b));
     S.wrap = Object.assign({}, DEFAULTS.wrap, (saved && saved.wrap) || {});
     S.upscale = Object.assign({}, DEFAULTS.upscale, (saved && saved.upscale) || {});
+    S.wrap.backPic = Object.assign({}, DEFAULTS.wrap.backPic, (saved && saved.wrap && saved.wrap.backPic) || {});
+    backImg = null;
     artImg = null; maskCv = null; maskMode = false; gallery = []; workflowText = ""; workflowName = "";
 
     const root = document.createElement("div");
@@ -447,9 +463,23 @@
             <select id="cvPaper"><option value="white" ${S.wrap.paper === "white" ? "selected" : ""}>Black ink, white paper (0.002252 in/page)</option><option value="cream" ${S.wrap.paper === "cream" ? "selected" : ""}>Black ink, cream paper (0.0025 in/page)</option><option value="premium" ${S.wrap.paper === "premium" ? "selected" : ""}>Premium colour interior (0.002347 in/page)</option></select>
             <div id="cvWrapInfo" class="cv-status"></div>
             <div class="cv-row">
-              <div><label class="modal-label">Back style</label><select id="cvBackStyle"><option value="solid" ${S.wrap.backStyle === "solid" ? "selected" : ""}>Solid colour</option><option value="art" ${S.wrap.backStyle === "art" ? "selected" : ""}>Blurred artwork</option></select></div>
+              <div><label class="modal-label">Back style</label><select id="cvBackStyle"><option value="solid" ${S.wrap.backStyle === "solid" ? "selected" : ""}>Solid colour</option><option value="art" ${S.wrap.backStyle === "art" ? "selected" : ""}>Blurred artwork</option><option value="picture" ${S.wrap.backStyle === "picture" ? "selected" : ""}>Own picture (e.g. a Swiss landscape)</option></select></div>
               <div style="flex:0 0 56px"><label class="modal-label">Back</label><input id="cvBackColor" type="color" value="${S.wrap.backColor}"></div>
               <div style="flex:0 0 56px"><label class="modal-label">Spine</label><input id="cvSpineColor" type="color" value="${S.wrap.spineColor}"></div>
+            </div>
+            <div id="cvBackPicOpts" style="display:none">
+              <div class="cv-row"><button id="cvBackUse" title="Uses the picture that is on the cover right now">Use current picture as back picture</button><button id="cvBackUp">Upload…</button><button id="cvBackClear">Remove</button></div>
+              <input type="file" id="cvBackFile" accept="image/*" style="display:none">
+              <div class="cv-row">
+                <label class="cv-small">Darkness <span id="cvBpDarkVal">${S.wrap.backPic.dark}</span><input id="cvBpDark" type="range" min="0" max="0.9" step="0.05" value="${S.wrap.backPic.dark}"></label>
+                <label class="cv-small">Blur<input id="cvBpBlur" type="range" min="0" max="3" step="0.1" value="${S.wrap.backPic.blur}"></label>
+              </div>
+              <div class="cv-row">
+                <label class="cv-small">Zoom<input id="cvBpZoom" type="range" min="1" max="2.5" step="0.01" value="${S.wrap.backPic.zoom}"></label>
+                <label class="cv-small">Shift X<input id="cvBpOx" type="range" min="-30" max="30" step="0.5" value="${S.wrap.backPic.ox}"></label>
+                <label class="cv-small">Shift Y<input id="cvBpOy" type="range" min="-30" max="30" step="0.5" value="${S.wrap.backPic.oy}"></label>
+              </div>
+              <div id="cvBackPicInfo" class="cv-small"></div>
             </div>
             <div class="cv-row"><button id="cvMatch">Match back and spine colour to the art</button></div>
             <label class="modal-label">Back cover tagline (top)</label>
@@ -688,7 +718,28 @@
     $("#cvTrim", root).addEventListener("change", (e) => { S.wrap.trim = e.target.value; maskCv = null; refreshWrapUi(); redraw(); });
     $("#cvPages", root).addEventListener("input", (e) => { S.wrap.pages = Math.max(0, parseInt(e.target.value, 10) || 0); refreshWrapUi(); redraw(); });
     $("#cvPaper", root).addEventListener("change", (e) => { S.wrap.paper = e.target.value; refreshWrapUi(); redraw(); });
-    $("#cvBackStyle", root).addEventListener("change", (e) => { S.wrap.backStyle = e.target.value; redraw(); });
+    const showBackOpts = () => {
+      $("#cvBackPicOpts", root).style.display = S.wrap.backStyle === "picture" ? "" : "none";
+      $("#cvBackPicInfo", root).textContent = backImg ? `Back picture: ${backImg.width}×${backImg.height} px.` + (backImg.width < 1800 ? " For print it should be at least about 1850 px wide: upscale it first (click its thumbnail, Upscale, then use it as back picture again)." : "")
+        : "No back picture yet. Generate or upload one, click its thumbnail, then press \"Use current picture as back picture\". Click the front thumbnail again afterwards.";
+    };
+    $("#cvBackStyle", root).addEventListener("change", (e) => { S.wrap.backStyle = e.target.value; showBackOpts(); redraw(); });
+    const loadBackImg = (url) => new Promise((res) => { const im = new Image(); im.onload = () => { backImg = im; res(true); }; im.onerror = () => res(false); im.src = url; });
+    const setBackPic = async (url) => {
+      if (!(await loadBackImg(url))) { setStatus(root, "Could not read that image.", true); return; }
+      if (api.coverBackSave) await api.coverBackSave(/^data:image\/(png|jpeg);/.test(url) ? url : (() => { const c = document.createElement("canvas"); c.width = backImg.width; c.height = backImg.height; c.getContext("2d").drawImage(backImg, 0, 0); return c.toDataURL("image/png"); })());
+      S.wrap.backPic.has = true; S.wrap.backStyle = "picture"; $("#cvBackStyle", root).value = "picture"; showBackOpts(); redraw();
+      setStatus(root, "Back picture set. Turn on the full-wrap format to see it.");
+    };
+    $("#cvBackUse", root).addEventListener("click", () => { if (!currentArtSrc) { setStatus(root, "Put the picture you want on the cover first (click its thumbnail).", true); return; } setBackPic(currentArtSrc); });
+    $("#cvBackUp", root).addEventListener("click", () => $("#cvBackFile", root).click());
+    $("#cvBackFile", root).addEventListener("change", (e) => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => setBackPic(rd.result); rd.readAsDataURL(f); e.target.value = ""; });
+    $("#cvBackClear", root).addEventListener("click", async () => { backImg = null; S.wrap.backPic.has = false; if (S.wrap.backStyle === "picture") { S.wrap.backStyle = "solid"; $("#cvBackStyle", root).value = "solid"; } if (api.coverBackClear) await api.coverBackClear(); showBackOpts(); redraw(); });
+    const bpBind = (id, key, label) => $("#" + id, root).addEventListener("input", (e) => { S.wrap.backPic[key] = parseFloat(e.target.value) || 0; if (label) $("#" + label, root).textContent = S.wrap.backPic[key]; redraw(); });
+    bpBind("cvBpDark", "dark", "cvBpDarkVal"); bpBind("cvBpBlur", "blur"); bpBind("cvBpZoom", "zoom"); bpBind("cvBpOx", "ox"); bpBind("cvBpOy", "oy");
+    root._showBack = showBackOpts;
+    if (S.wrap.backPic.has && api.coverBackLoad) api.coverBackLoad().then(async (u) => { if (u && (await loadBackImg(u))) { showBackOpts(); render(canvas); } else { S.wrap.backPic.has = false; showBackOpts(); } });
+    else showBackOpts();
     const wb = (id, key, num) => $("#" + id, root).addEventListener("input", (e) => { W_()[key] = num ? parseFloat(e.target.value) || 0 : e.target.value; redraw(); });
     wb("cvBackColor", "backColor"); wb("cvSpineColor", "spineColor"); wb("cvTagline", "tagline"); wb("cvBlurb", "blurb"); wb("cvFooter", "footer");
     wb("cvBackFont", "backFont"); wb("cvBackText", "textColor"); wb("cvTagSize", "tagSize", 1); wb("cvBlurbSize", "blurbSize", 1); wb("cvBlurbY", "blurbY", 1);

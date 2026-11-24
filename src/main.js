@@ -127,6 +127,29 @@ ipcMain.handle("cover:save", async (_e, data) => {
   try { await fs.writeFile(coverFile, JSON.stringify(data), "utf8"); return true; } catch { return false; }
 });
 
+// Separate back-cover picture (wrap mode), kept next to the cover settings.
+const backPicNames = ["cover-back.png", "cover-back.jpg"];
+ipcMain.handle("cover:backSave", async (_e, dataUrl) => {
+  const m = /^data:image\/(png|jpeg);base64,(.+)$/.exec(dataUrl || "");
+  if (!m) return false;
+  try {
+    await fs.mkdir(configDir, { recursive: true });
+    for (const n of backPicNames) { try { await fs.unlink(path.join(configDir, n)); } catch {} }
+    await fs.writeFile(path.join(configDir, m[1] === "jpeg" ? "cover-back.jpg" : "cover-back.png"), Buffer.from(m[2], "base64"));
+    return true;
+  } catch { return false; }
+});
+ipcMain.handle("cover:backLoad", async () => {
+  for (const n of backPicNames) {
+    try { const buf = await fs.readFile(path.join(configDir, n)); return `data:image/${n.endsWith(".jpg") ? "jpeg" : "png"};base64,${buf.toString("base64")}`; } catch {}
+  }
+  return null;
+});
+ipcMain.handle("cover:backClear", async () => {
+  for (const n of backPicNames) { try { await fs.unlink(path.join(configDir, n)); } catch {} }
+  return true;
+});
+
 // Thumbnail gallery kept on disk so it survives closing the Cover window.
 const galleryDir = path.join(configDir, "cover-gallery");
 const GALLERY_MAX = 40;
