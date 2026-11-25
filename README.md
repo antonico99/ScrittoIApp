@@ -325,12 +325,14 @@ In the Cover window, **Format → Full paperback wrap**. Settings:
 Changing the page count changes the spine and the whole canvas, so set the final page count last, after the
 interior is final. Masked edit and image-to-image work on the front picture in this mode too.
 
+**Film grain:** the **Film grain** slider (under Soften) lays fine, fixed noise over the picture before the title is drawn. It hides softness in enlarged pictures and makes dark scenes look more photographic. 10 to 25 is subtle, above 40 is a deliberate vintage look. It is applied to the previews, to PNG/JPEG/PDF exports and to **Export art only**, never to the text, and it is the same on every export. It does not change the picture file itself.
+
 ### Separate back-cover picture (for example a Swiss landscape)
 
 1. Switch Format to **Full paperback wrap**, then set **Back style** to **Own picture**.
 2. Generate or upload the back picture (it appears as a thumbnail, like any picture). Click its thumbnail so it is the picture on the cover. If it is small, run **Upscale** on it first (3×).
 3. Press **Use current picture as back picture**, or **Upload…** to pick a file directly. Then click the front picture's thumbnail again so the front is back on the cover.
-4. **Darkness** darkens the back picture so the blurb stays readable (about 0.4 to 0.6 is usual). **Blur**, **Zoom** and **Shift** frame it. The spine keeps its own colour.
+4. **Darkness** darkens the back picture so the blurb stays readable (about 0.4 to 0.6 is usual). **Brightness** and **Warmth** (minus = colder, plus = warmer, brown-gold) match its colour to the front. **Blur**, **Zoom** and **Shift** frame it. The spine keeps its own colour.
 5. The back picture is stored in the app's settings folder and comes back when you reopen the Cover window. **Remove** deletes it.
 
 ## Research (web) and Book Memory (search your own book)

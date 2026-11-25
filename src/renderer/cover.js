@@ -19,14 +19,14 @@
     mode: "builtin", checkpoint: "", sampler: "euler", scheduler: "normal",
     prompt: "dark gothic horror book cover art, a woman in silhouette standing before a great pyre at night, warm orange and amber firelight, stylized flames, cold alpine mountains behind, her shadow split in two, dramatic lighting, painterly, highly detailed, vertical composition, empty space at top and bottom for title",
     negative: "", genSize: "832x1216", steps: 28, cfg: 6.5, count: 2,
-    layoutSize: 0, zoom: 1, ox: 0, oy: 0, bright: 100, contrast: 100, sat: 100, blur: 0, sepia: 0, flip: false, i2i: false, denoise: 0.55, maskDenoise: 0.9, maskCrop: true, maskTries: 4, showMask: true, topShade: 0.55, botShade: 0.65,
+    layoutSize: 0, zoom: 1, ox: 0, oy: 0, bright: 100, contrast: 100, sat: 100, blur: 0, sepia: 0, flip: false, i2i: false, denoise: 0.55, maskDenoise: 0.9, maskCrop: true, maskTries: 4, showMask: true, topShade: 0.55, botShade: 0.65, grain: 0,
     upscale: { model: "", factor: 3, refine: true, denoise: 0.25,
       prompt: "highly detailed dark gothic oil painting, fine brush strokes, intricate texture, sharp focus, rich shadows" },
     wrap: {
       on: false, trim: "6 x 9", pages: 300, paper: "white", backStyle: "solid", backColor: "#0b0b0b", spineColor: "#0b0b0b",
       tagline: "", blurb: "", footer: "", backFont: "Georgia", textColor: "#e8dcc6", tagSize: 4.2, blurbSize: 3.2, blurbY: 24,
       guides: true,
-      backPic: { has: false, dark: 0.4, zoom: 1, ox: 0, oy: 0, blur: 0 },
+      backPic: { has: false, dark: 0.4, zoom: 1, ox: 0, oy: 0, blur: 0, bright: 100, warm: 0 },
     },
     blocks: [
       { text: "AFTER HER", font: "Georgia", size: 13, y: 13, color: "#f4e6cf", spacing: 6, upper: true, shadow: true, bold: true },
@@ -200,9 +200,15 @@
       const dw = backImg.width * base, dh = backImg.height * base, mx = (dw - R.w) / 2, my = (dh - R.h) / 2;
       const dx = (R.w - dw) / 2 + Math.max(-mx, Math.min(mx, (bp.ox / 100) * R.w)), dy = (R.h - dh) / 2 + Math.max(-my, Math.min(my, (bp.oy / 100) * R.h));
       ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
-      if (bp.blur > 0) ctx.filter = `blur(${Math.round((bp.blur / 100) * R.w)}px)`;
+      const f = [];
+      if (bp.blur > 0) f.push(`blur(${Math.round((bp.blur / 100) * R.w)}px)`);
+      if ((bp.bright ?? 100) !== 100) f.push(`brightness(${bp.bright}%)`);
+      if (bp.warm > 0) f.push(`sepia(${bp.warm * 0.6}%)`, `saturate(${100 + bp.warm * 0.4}%)`);   // warmer: brown-gold tint
+      if (bp.warm < 0) f.push(`saturate(${Math.max(0, 100 + bp.warm)}%)`);                        // cooler: toward neutral grey
+      ctx.filter = f.length ? f.join(" ") : "none";
       ctx.drawImage(backImg, dx, dy, dw, dh);
       ctx.filter = "none";
+      if (bp.warm < 0) { ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = `rgba(70,110,170,${Math.min(0.6, -bp.warm / 100 * 0.6)})`; ctx.fillRect(R.x, R.y, R.w, R.h); ctx.globalCompositeOperation = "source-over"; }
       if (bp.dark > 0) { ctx.fillStyle = `rgba(0,0,0,${bp.dark})`; ctx.fillRect(R.x, R.y, R.w, R.h); }   // keeps the blurb readable
       ctx.restore();
     }
@@ -270,6 +276,34 @@
   }
 
   // Draw the full cover at target resolution onto `canvas`.
+  // Film grain: fixed (seeded) fine noise laid over the picture before the lettering, so exports are repeatable.
+  let grainTile = null;
+  function grainPattern(ctx) {
+    if (!grainTile) {
+      const n = 512, c = document.createElement("canvas"); c.width = c.height = n;
+      const x = c.getContext("2d"), im = x.createImageData(n, n), d = im.data;
+      let a = 0x9e3779b9;
+      const rnd = () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+      for (let i = 0; i < n * n; i++) {
+        const v = (rnd() + rnd() + rnd() - 1.5) / 1.5;          // roughly bell-shaped, -1..1
+        const o = i * 4, white = v > 0;
+        d[o] = d[o + 1] = d[o + 2] = white ? 255 : 0; d[o + 3] = Math.min(255, Math.abs(v) * (white ? 230 : 300));   // light specks a little weaker, so blacks stay deep
+      }
+      x.putImageData(im, 0, 0); grainTile = c;
+    }
+    return ctx.createPattern(grainTile, "repeat");
+  }
+  function applyGrain(ctx, W, H, rect) {
+    if (!(S.grain > 0)) return;
+    const r = rect || { x: 0, y: 0, w: W, h: H }, k = Math.max(1, W / 2000);   // grain keeps the same look at any export size
+    ctx.save();
+    ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+    ctx.globalAlpha = Math.min(1, (S.grain / 100) * 0.35);
+    ctx.scale(k, k); ctx.fillStyle = grainPattern(ctx);
+    ctx.fillRect(r.x / k, r.y / k, r.w / k, r.h / k);
+    ctx.restore();
+  }
+
   function render(canvas, forExport) {
     const g = geom(), F = g.front;
     canvas.width = g.W; canvas.height = g.H;
@@ -286,6 +320,7 @@
     };
     shade(g.art.y, F.y + F.h * 0.4, S.topShade, true);
     shade(F.y + F.h * 0.72, g.art.y + g.art.h, S.botShade, false);
+    applyGrain(ctx, g.W, g.H);
 
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const b of S.blocks) {
@@ -475,6 +510,10 @@
                 <label class="cv-small">Blur<input id="cvBpBlur" type="range" min="0" max="3" step="0.1" value="${S.wrap.backPic.blur}"></label>
               </div>
               <div class="cv-row">
+                <label class="cv-small">Brightness <span id="cvBpBrightVal">${S.wrap.backPic.bright}</span><input id="cvBpBright" type="range" min="40" max="160" step="1" value="${S.wrap.backPic.bright}"></label>
+                <label class="cv-small">Warmth <span id="cvBpWarmVal">${S.wrap.backPic.warm}</span> <span class="cv-small">(− cold, + warm)</span><input id="cvBpWarm" type="range" min="-100" max="100" step="1" value="${S.wrap.backPic.warm}"></label>
+              </div>
+              <div class="cv-row">
                 <label class="cv-small">Zoom<input id="cvBpZoom" type="range" min="1" max="2.5" step="0.01" value="${S.wrap.backPic.zoom}"></label>
                 <label class="cv-small">Shift X<input id="cvBpOx" type="range" min="-30" max="30" step="0.5" value="${S.wrap.backPic.ox}"></label>
                 <label class="cv-small">Shift Y<input id="cvBpOy" type="range" min="-30" max="30" step="0.5" value="${S.wrap.backPic.oy}"></label>
@@ -516,6 +555,9 @@
             <label class="cv-check"><input id="cvFlip" type="checkbox" ${S.flip ? "checked" : ""}>Flip</label>
             <button id="cvCenter" style="flex:none" title="Put the picture exactly in the middle (double-click the cover does the same)">Center</button>
             <button id="cvReset" style="flex:none">Reset picture</button>
+          </div>
+          <div class="cv-row">
+            <label class="cv-small">Film grain <span id="cvGrainVal">${S.grain}</span> <span class="cv-small">(hides softness in enlarged pictures; 10 to 25 is subtle)</span><input id="cvGrain" type="range" min="0" max="100" step="1" value="${S.grain}"></label>
           </div>
           <div class="cv-row">
             <label class="cv-small">Top shade<input id="cvTop" type="range" min="0" max="1" step="0.05" value="${S.topShade}"></label>
@@ -561,6 +603,7 @@
     $("#cvI2I", root).addEventListener("change", (e) => { S.i2i = e.target.checked; persist(); });
     $("#cvDen", root).addEventListener("input", (e) => { S.denoise = parseFloat(e.target.value); $("#cvDenVal", root).textContent = S.denoise; persist(); });
     bind("cvBright", "bright", 1); bind("cvContrast", "contrast", 1); bind("cvSat", "sat", 1); bind("cvSepia", "sepia", 1); bind("cvBlur", "blur", 1);
+    $("#cvGrain", root).addEventListener("input", (e) => { S.grain = parseFloat(e.target.value) || 0; $("#cvGrainVal", root).textContent = S.grain; redraw(); });
     $("#cvFlip", root).addEventListener("change", (e) => { S.flip = e.target.checked; redraw(); });
     const center = () => { S.ox = 0; S.oy = 0; redraw(); };
     $("#cvCenter", root).addEventListener("click", center);
@@ -736,7 +779,7 @@
     $("#cvBackFile", root).addEventListener("change", (e) => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => setBackPic(rd.result); rd.readAsDataURL(f); e.target.value = ""; });
     $("#cvBackClear", root).addEventListener("click", async () => { backImg = null; S.wrap.backPic.has = false; if (S.wrap.backStyle === "picture") { S.wrap.backStyle = "solid"; $("#cvBackStyle", root).value = "solid"; } if (api.coverBackClear) await api.coverBackClear(); showBackOpts(); redraw(); });
     const bpBind = (id, key, label) => $("#" + id, root).addEventListener("input", (e) => { S.wrap.backPic[key] = parseFloat(e.target.value) || 0; if (label) $("#" + label, root).textContent = S.wrap.backPic[key]; redraw(); });
-    bpBind("cvBpDark", "dark", "cvBpDarkVal"); bpBind("cvBpBlur", "blur"); bpBind("cvBpZoom", "zoom"); bpBind("cvBpOx", "ox"); bpBind("cvBpOy", "oy");
+    bpBind("cvBpDark", "dark", "cvBpDarkVal"); bpBind("cvBpBlur", "blur"); bpBind("cvBpZoom", "zoom"); bpBind("cvBpOx", "ox"); bpBind("cvBpOy", "oy"); bpBind("cvBpBright", "bright", "cvBpBrightVal"); bpBind("cvBpWarm", "warm", "cvBpWarmVal");
     root._showBack = showBackOpts;
     if (S.wrap.backPic.has && api.coverBackLoad) api.coverBackLoad().then(async (u) => { if (u && (await loadBackImg(u))) { showBackOpts(); render(canvas); } else { S.wrap.backPic.has = false; showBackOpts(); } });
     else showBackOpts();
@@ -865,14 +908,16 @@
       c.width = Math.round(ga.w); c.height = Math.round(ga.h);
       const cx = c.getContext("2d"); cx.fillStyle = "#101010"; cx.fillRect(0, 0, c.width, c.height);
       drawArt(cx, c.width, c.height, { x: 0, y: 0, w: c.width, h: c.height });
+      applyGrain(cx, c.width, c.height);
       const title = (S.blocks[0].text || "cover").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_") || "cover";
       const r = await api.saveImage(c.toDataURL("image/png"), title + "_art_only");
       if (r && r.ok) setStatus(root, "Saved art only: " + r.filePath); else if (r && r.error) setStatus(root, r.error, true);
     });
     $("#cvPng", root).addEventListener("click", () => exportAs("image/png"));
     $("#cvJpg", root).addEventListener("click", () => exportAs("image/jpeg"));
-    $("#cvClose", root).addEventListener("click", () => { root.remove(); });
-    root.addEventListener("mousedown", (e) => { if (e.target === root) root.remove(); });
+    const closeWin = () => { clearTimeout(saveTimer); if (api.coverSave) api.coverSave(S); root.remove(); };   // save right away, nothing lost
+    $("#cvClose", root).addEventListener("click", closeWin);
+    root.addEventListener("mousedown", (e) => { if (e.target === root) closeWin(); });
 
     render(canvas);
     // restore saved thumbnails and the picture that was on the cover
