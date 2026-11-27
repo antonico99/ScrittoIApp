@@ -46,17 +46,30 @@ async function ollamaFetch(url, init) {
   }
 }
 
+/** POST to Ollama with thinking switched off (models like Gemma 4 or Qwen 3 would otherwise reason first,
+    which is slow and eats the answer-length budget). Models without a thinking switch that reject the
+    field get the same request again without it. */
+async function ollamaPost(url, body) {
+  const send = (b) => ollamaFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
+  let res = await send({ ...body, think: false });
+  if (res.status === 400) {
+    const txt = await res.clone().text().catch(() => "");
+    if (/think/i.test(txt)) res = await send(body);
+  }
+  return res;
+}
+/** Removes reasoning a model may still print inline. */
+function stripThinking(t) {
+  return String(t || "").replace(/<think(ing)?>[\s\S]*?<\/think(ing)?>/gi, "").replace(/^[\s\S]*?<\/think(ing)?>/i, "").trim();
+}
+
 async function ollamaGenerate({ baseUrl, model, ...opts }) {
   const prompt = buildPrompt(opts);
-  const res = await ollamaFetch(`${baseUrl}/api/generate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      prompt,
-      stream: false,
-      options: { num_predict: opts.maxTokens || 400, num_ctx: 8192 }, // room for lorebook + scene text
-    }),
+  const res = await ollamaPost(`${baseUrl}/api/generate`, {
+    model,
+    prompt,
+    stream: false,
+    options: { num_predict: opts.maxTokens || 400, num_ctx: 8192 }, // room for lorebook + scene text
   });
   if (res.status === 404) throw new Error(`Model '${model}' not found in Ollama. Check the name with 'ollama list'.`);
   if (!res.ok) {
@@ -65,27 +78,23 @@ async function ollamaGenerate({ baseUrl, model, ...opts }) {
     );
   }
   const data = await res.json();
-  return (data.response || "").trim();
+  return stripThinking(data.response);
 }
 
 async function ollamaChat({ baseUrl, model, systemPrompt, messages }) {
-  const res = await ollamaFetch(`${baseUrl}/api/chat`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      stream: false,
-      options: { num_ctx: 8192 },
-      messages: [
-        ...(systemPrompt?.trim() ? [{ role: "system", content: systemPrompt }] : []),
-        ...messages,
-      ],
-    }),
+  const res = await ollamaPost(`${baseUrl}/api/chat`, {
+    model,
+    stream: false,
+    options: { num_ctx: 8192 },
+    messages: [
+      ...(systemPrompt?.trim() ? [{ role: "system", content: systemPrompt }] : []),
+      ...messages,
+    ],
   });
   if (res.status === 404) throw new Error(`Model '${model}' not found in Ollama. Check the name with 'ollama list'.`);
   if (!res.ok) throw new Error(`Ollama chat request failed (${res.status}).`);
   const data = await res.json();
-  return (data.message?.content || "").trim();
+  return stripThinking(data.message?.content);
 }
 
 async function anthropicGenerate({ apiKey, model, ...opts }) {

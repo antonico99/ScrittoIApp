@@ -1,3 +1,9 @@
+
+/* Bundled cover font: Cinzel (SIL Open Font License 1.1, see fonts/Cinzel-OFL.txt) */
+@font-face { font-family: "Cinzel"; font-style: normal; font-weight: 400; font-display: block; src: url("fonts/cinzel-latin-400-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Cinzel"; font-style: normal; font-weight: 400; font-display: block; src: url("fonts/cinzel-latin-ext-400-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Cinzel"; font-style: normal; font-weight: 700; font-display: block; src: url("fonts/cinzel-latin-700-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Cinzel"; font-style: normal; font-weight: 700; font-display: block; src: url("fonts/cinzel-latin-ext-700-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
@@ -342,3 +348,19 @@ textarea::-webkit-resizer {
 .rs-status.err { color: #ff8a80; opacity: 1; }
 .rs-modal details { margin-top: 8px; font-size: 0.85em; }
 .rs-modal details pre { white-space: pre-wrap; max-height: 220px; overflow: auto; background: #1b1b1b; padding: 6px; border-radius: 4px; }
+
+/* status bar above the cover preview */
+.cv-bar { width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 8px; border-radius: 6px; font-size: 0.95em; line-height: 1.3; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); min-height: 38px; }
+.cv-bar #cvBarMsg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-bar:hover #cvBarMsg { white-space: normal; }
+.cv-bar .cv-bar-time { font-variant-numeric: tabular-nums; opacity: 0.85; }
+.cv-bar button { flex: none; padding: 3px 10px; }
+.cv-bar .cv-spin { display: none; width: 14px; height: 14px; flex: none; border: 2px solid rgba(255,255,255,0.25); border-top-color: #fff; border-radius: 50%; animation: cv-spin 0.9s linear infinite; }
+.cv-bar.busy { background: rgba(43,108,176,0.25); border-color: #4a90d9; }
+.cv-bar.busy .cv-spin { display: inline-block; }
+.cv-bar.ok { background: rgba(56,142,60,0.22); border-color: #4caf50; }
+.cv-bar.err { background: rgba(198,40,40,0.25); border-color: #ef5350; color: #ffcdd2; }
+.cv-bar.idle, .cv-bar.info { opacity: 0.85; }
+@keyframes cv-spin { to { transform: rotate(360deg); } }
+
+.cv-val { margin-left: 6px; font-variant-numeric: tabular-nums; opacity: 0.9; font-weight: 600; }

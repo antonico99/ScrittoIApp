@@ -2,7 +2,7 @@
 (function () {
   const api = window.scrittoia;
   const $ = (s, r) => r.querySelector(s);
-  const FONTS = ["Georgia", "Times New Roman", "Garamond", "Palatino Linotype", "Book Antiqua", "Cambria",
+  const FONTS = ["Cinzel", "Georgia", "Times New Roman", "Garamond", "Palatino Linotype", "Book Antiqua", "Cambria",
     "Baskerville", "Didot", "Impact", "Trebuchet MS", "Arial", "Verdana", "Segoe UI", "Courier New", "serif", "sans-serif"];
   const SIZES = [
     { label: "Kindle ebook 1600×2560", w: 1600, h: 2560 },
@@ -345,7 +345,25 @@
     if (!forExport && maskCv && (maskMode || S.showMask)) drawMaskOverlay(ctx, g.art);
   }
 
-  function setStatus(root, msg, err) { const el = $("#cvStatus", root); el.textContent = msg || ""; el.className = "cv-status" + (err ? " err" : ""); }
+  // Status: the small line on the left plus a clear bar above the preview (spinner + timer while busy, green when done, red on error).
+  let barTimer = null, barStart = 0;
+  function setStatus(root, msg, err) {
+    const el = $("#cvStatus", root); if (el) { el.textContent = msg || ""; el.className = "cv-status" + (err ? " err" : ""); }
+    const bar = $("#cvBar", root); if (!bar) return;
+    const working = !err && /…/.test(msg || "") && !/^(Done|Saved|Note)/.test(msg || "");
+    const state = !msg ? "idle" : err ? "err" : working ? "busy" : /^(Done|Saved|Back picture set)/.test(msg) ? "ok" : "info";
+    if (state === "busy" && bar.dataset.state !== "busy") barStart = Date.now();
+    bar.dataset.state = state;
+    bar.className = "cv-bar " + state;
+    $("#cvBarMsg", root).textContent = msg || "Ready.";
+    $("#cvBarCancel", root).style.display = state === "busy" ? "" : "none";
+    clearInterval(barTimer);
+    const t = $("#cvBarTime", root);
+    if (state === "busy") {
+      const tick = () => { const s = Math.round((Date.now() - barStart) / 1000); t.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+      tick(); barTimer = setInterval(tick, 1000);
+    } else t.textContent = "";
+  }
 
   function loadArt(src, root) {
     return new Promise((res) => {
@@ -567,6 +585,7 @@
           <datalist id="cvFonts">${FONTS.map((f) => `<option value="${f}">`).join("")}</datalist>
         </div>
         <div class="cv-col cv-right">
+          <div id="cvBar" class="cv-bar idle" data-state="idle" role="status" aria-live="polite"><span class="cv-spin"></span><span id="cvBarMsg">Ready.</span><span id="cvBarTime" class="cv-bar-time"></span><button id="cvBarCancel" style="display:none">Cancel</button></div>
           <div class="cv-canvas-wrap"><canvas id="cvCanvas"></canvas></div>
           <div class="modal-buttons" style="width:100%">
             <span class="cv-small" style="flex:1;align-self:center">KDP: disclose AI-generated artwork when publishing.</span>
@@ -584,6 +603,7 @@
       if (snap) { if (Math.abs(S.ox) < 1) S.ox = 0; if (Math.abs(S.oy) < 1) S.oy = 0; }  // click into the exact centre
       const set = (id, v, m) => { const el = $("#" + id, root); el.min = -Math.max(m, 0.5); el.max = Math.max(m, 0.5); el.value = v; el.disabled = m < 0.05; };
       set("cvOx", S.ox, mx); set("cvOy", S.oy, my);
+      if (root._vals) root._vals();
     }
     root._fit = fitShift;
     const redraw = () => { fitShift(); render(canvas); if (root._upHint) root._upHint(); persist(); };
@@ -841,7 +861,20 @@
       updateUpHint();
       persist();
     }
-    root._upHint = updateUpHint;
+    root._upHint = () => { updateUpHint(); refreshVals(); };
+    // Show the current number next to every slider that has none yet (Brightness 100, Contrast 100, ...)
+    const valSpans = [];
+    root.querySelectorAll('input[type="range"]').forEach((inp) => {
+      const lab = inp.closest("label");
+      if (!lab || lab.querySelector('span[id$="Val"]')) return;          // already shows its value
+      const sp = document.createElement("span"); sp.className = "cv-val";
+      lab.insertBefore(sp, inp); valSpans.push([inp, sp]);
+      inp.addEventListener("input", () => { sp.textContent = fmtVal(inp); });
+    });
+    function fmtVal(inp) { const v = parseFloat(inp.value), st = parseFloat(inp.step) || 1; return st < 1 ? String(+v.toFixed(st < 0.05 ? 2 : st < 0.5 ? 2 : 1)) : String(Math.round(v)); }
+    function refreshVals() { for (const [inp, sp] of valSpans) sp.textContent = fmtVal(inp); }
+    root._vals = refreshVals;
+    refreshVals();
     $("#cvConnect", root).addEventListener("click", connect);
     fillSelect("cvCkpt", S.checkpoint ? [S.checkpoint] : [], S.checkpoint);
     fillSelect("cvSampler", [S.sampler], S.sampler); fillSelect("cvSched", [S.scheduler], S.scheduler);
@@ -863,6 +896,7 @@
     });
 
     $("#cvCancel", root).addEventListener("click", () => { api.comfyInterrupt(S.url); setStatus(root, "Cancelling…"); });
+    $("#cvBarCancel", root).addEventListener("click", () => { api.comfyInterrupt(S.url); setStatus(root, "Cancelling…"); });
     $("#cvGen", root).addEventListener("click", async () => {
       if (busy) return;
       if (S.mode === "custom" && !workflowText) { setStatus(root, "Choose a workflow .json first.", true); return; }
@@ -915,11 +949,15 @@
     });
     $("#cvPng", root).addEventListener("click", () => exportAs("image/png"));
     $("#cvJpg", root).addEventListener("click", () => exportAs("image/jpeg"));
-    const closeWin = () => { clearTimeout(saveTimer); if (api.coverSave) api.coverSave(S); root.remove(); };   // save right away, nothing lost
+    const closeWin = () => { clearTimeout(saveTimer); clearInterval(barTimer); if (api.coverSave) api.coverSave(S); root.remove(); };   // save right away, nothing lost
     $("#cvClose", root).addEventListener("click", closeWin);
     root.addEventListener("mousedown", (e) => { if (e.target === root) closeWin(); });
 
     render(canvas);
+    // bundled fonts load lazily: load them, then draw again so title, spine and back use the right letters
+    if (document.fonts && document.fonts.load) {
+      Promise.all(["400", "700"].map((w) => document.fonts.load(`${w} 40px "Cinzel"`, "AÀ"))).then(() => { render(canvas); }).catch(() => {});
+    }
     // restore saved thumbnails and the picture that was on the cover
     if (api.coverGalleryLoad) {
       const saved = await api.coverGalleryLoad();

@@ -259,6 +259,10 @@ text, ComfyUI makes pictures.
 
 **Moving the picture:** drag the cover to move the picture. It never shows borders (it stops at the frame edge), it snaps to the exact centre when you get close, **double-click** the cover or press **Center** to centre it, and the Shift sliders only offer the range that still fills the frame. Zoom in a little to get room to move.
 
+**Status bar:** the bar above the cover preview always shows what the Cover tool is doing: blue with a spinner and a timer while ComfyUI works (with its own **Cancel** button), green when a job is done, red with the error message when something fails. Hover over it to read long messages in full.
+
+**Fonts:** besides the fonts installed in Windows, the app brings its own **Cinzel** (classical capitals based on Roman inscriptions; SIL Open Font License, free for commercial covers, licence in `src/renderer/fonts/Cinzel-OFL.txt`). It is first in the font list and works the same on every computer and in all exports. Type `Cinzel` in the **Back font** field to use it on the back cover too. Cinzel is wider than Georgia, so a title usually needs one size step less.
+
 ### Upscale (print-quality resolution)
 
 A picture from ComfyUI (832×1216) or from an online AI (often 800×1280) is fine for a Kindle cover but too small for a paperback. **Upscale** in the cover window makes it 2×, 3× or 4× bigger without changing the picture.
